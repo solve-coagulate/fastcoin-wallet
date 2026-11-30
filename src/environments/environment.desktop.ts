@@ -1,5 +1,11 @@
 export const environment = {
   production: true,
   desktop: true,
-  donationAddress: 'nano_3niceeeyiaa86k58zhaeygxfkuzgffjtwju9ep33z9c8qekmr3iuc95jbqc8',
+  donationAddress: '',
+  fastcoinNodeApi: 'http://[::1]:45100',
+  fastcoinNodeWs: 'ws://[::1]:45101',
+  bitcoinElectrumApi: '',
+  fastcoinBitcoinNetwork: 'regtest',
+  fastcoinNetworkId: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
+  fastcoinRequiredConfirmations: 1,
 };

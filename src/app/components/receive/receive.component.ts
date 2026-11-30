@@ -1,3 +1,4 @@
+import { BitcoinReceiveService } from '../../services/bitcoin-receive.service';
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import {ChildActivationEnd, Router} from '@angular/router';
 import {WalletService, WalletAccount} from '../../services/wallet.service';
@@ -36,6 +37,10 @@ export class ReceiveComponent implements OnInit, OnDestroy {
   pendingAccountModel = '0';
   pendingBlocks = [];
   pendingBlocksForSelectedAccount = [];
+  get bitcoinDepositsForSelectedAccount(): any[] {
+    return this.bitcoinReceives.deposits(this.pendingAccountModel === '0' ? undefined : this.pendingAccountModel);
+  }
+  get bitcoinDepositError(): string { return this.walletService.wallet.bitcoinDepositError || ''; }
   qrCodeUri = null;
   qrCodeImage = null;
   qrAccount = '';
@@ -77,7 +82,8 @@ export class ReceiveComponent implements OnInit, OnDestroy {
     public price: PriceService,
     private websocket: WebsocketService,
     private util: UtilService,
-    private translocoService: TranslocoService) { }
+    private translocoService: TranslocoService,
+    public bitcoinReceives: BitcoinReceiveService) { }
 
   async ngOnInit() {
     const UIkit = window['UIkit'];
@@ -298,7 +304,8 @@ export class ReceiveComponent implements OnInit, OnDestroy {
     if (account.length > 1) {
       this.qrAccount = account;
       this.qrCodeImage = null;
-      this.qrCodeUri = `nano:${account}${this.qrAmount ? `?amount=${this.qrAmount.toString(10)}` : ''}`;
+      const fastAccount = account.replace(/^nano_/, 'fast_');
+      this.qrCodeUri = `fast:${fastAccount}${this.qrAmount ? `?amount=${this.qrAmount.toString(10)}` : ''}`;
       qrCode = await QRCode.toDataURL(this.qrCodeUri, {scale: 7});
     }
     this.qrCodeImage = qrCode;
@@ -314,7 +321,8 @@ export class ReceiveComponent implements OnInit, OnDestroy {
     }
     if (this.qrAccount.length > 1) {
       this.qrCodeImage = null;
-      this.qrCodeUri = `nano:${this.qrAccount}${this.qrAmount ? `?amount=${this.qrAmount.toString(10)}` : ''}`;
+      const fastAccount = this.qrAccount.replace(/^nano_/, 'fast_');
+      this.qrCodeUri = `fast:${fastAccount}${this.qrAmount ? `?amount=${this.qrAmount.toString(10)}` : ''}`;
       qrCode = await QRCode.toDataURL(this.qrCodeUri, {scale: 7});
       this.qrCodeImage = qrCode;
     }
@@ -372,7 +380,7 @@ export class ReceiveComponent implements OnInit, OnDestroy {
       receivableBlock.received = true;
       this.mobileTransactionMenuModal.hide();
       this.notificationService.removeNotification('success-receive');
-      this.notificationService.sendSuccess(`Successfully received nano!`, { identifier: 'success-receive' });
+      this.notificationService.sendSuccess(`Successfully received FAST!`, { identifier: 'success-receive' });
       // pending has been processed, can be removed from the list
       // list also updated with reloadBalances but not if called too fast
       this.walletService.removePendingBlock(receivableBlock.hash);

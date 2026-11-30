@@ -49,9 +49,8 @@
           >
             <span class="amount-integer">{{ transaction?.amount | rai: 'mnano,true' | amountsplit: 0 }}</span>
             <span class="amount-fractional">{{ transaction?.amount | rai: 'mnano,true' | amountsplit: 1 }}</span>
-            <span class="currency-name">XNO</span>
+            <span class="currency-name">FAST</span>
           </div>
-          <div *ngIf="amountRaw.gt(0)" class="uk-text-small text-half-muted" style="margin: 2px 0 -2px 0;">+{{ amountRaw.toString(10) }} raw</div>
         </div>
         <div class="uk-card-header" *ngIf="(blockType === 'change')">
           <div
@@ -69,9 +68,11 @@
         <div class="account-snippet uk-text-truncate">
           <div class="uk-card uk-card-default uk-text-truncate" [class.identicons-enabled]="(settings.settings.identiconsStyle !== 'none')">
             <div class="uk-card-header">
-              <div class="snippet-caption uk-text-small text-half-muted" *ngIf="(blockType !== 'change')">From Account</div>
+              <div class="snippet-caption uk-text-small text-half-muted" *ngIf="isBitcoinClaim">FAST Receive</div>
+              <div class="snippet-caption uk-text-small text-half-muted" *ngIf="!isBitcoinClaim && (blockType !== 'change')">From Account</div>
               <div class="snippet-caption uk-text-small text-half-muted" *ngIf="(blockType === 'change')">Account</div>
-              <div class="uk-flex uk-flex-nowrap uk-width-auto uk-text-truncate" style="max-width: calc(100% - 35px);">
+              <div *ngIf="isBitcoinClaim" class="nano-address-monospace uk-text-truncate">{{ bitcoinTxid }}</div>
+              <div *ngIf="!isBitcoinClaim" class="uk-flex uk-flex-nowrap uk-width-auto uk-text-truncate" style="max-width: calc(100% - 35px);">
                 <a [routerLink]="'/account/' + fromAccountID" class="uk-link-reset account-container uk-text-truncate" uk-tooltip title="View Account Details">
                   <div class="identicon-address-book-row">
                     <app-nano-identicon scale="12" [accountID]="fromAccountID" [settingIdenticonsStyle]="settings.settings.identiconsStyle" class="nano-identicon" *ngIf="(settings.settings.identiconsStyle !== 'none')"></app-nano-identicon>
@@ -155,9 +156,9 @@
           <label class="uk-form-label">Balance:</label>
           <div class="uk-form-controls uk-text-truncate block-balance">
             <div class="balance-amount-primary uk-text-truncate">
-              <span class="amount-integer">{{ ( isStateBlock ? getBalanceFromDec(transaction?.contents?.balance) : getBalanceFromHex(transaction?.contents?.balance )) | rai: 'mnano,true' | amountsplit: 0 }}</span>
-              <span class="amount-fractional">{{ ( isStateBlock ? getBalanceFromDec(transaction?.contents?.balance) : getBalanceFromHex(transaction?.contents?.balance )) | rai: 'mnano,true' | amountsplit: 1 }}</span>
-              <span class="currency-name">XNO</span>
+              <span class="amount-integer">{{ getBalanceForDisplay(transaction?.contents?.balance) | rai: 'mnano,true' | amountsplit: 0 }}</span>
+              <span class="amount-fractional">{{ getBalanceForDisplay(transaction?.contents?.balance) | rai: 'mnano,true' | amountsplit: 1 }}</span>
+              <span class="currency-name">FAST</span>
             </div>
             <div class="uk-text-small block-hash-monospace"><span class="text-half-muted" style="margin-right: 4px;">=</span>{{ transaction?.contents?.balance }} raw</div>
           </div>
@@ -214,7 +215,20 @@
           <label class="uk-form-label">Height:</label>
           <div class="uk-form-controls uk-text-truncate">{{ blockHeight | number:'':'en-US' }}</div>
         </div>
-        <div class="uk-margin" *ngIf="(transaction?.contents?.link || transaction?.contents?.source) && (blockType == 'open' || blockType == 'receive')">
+        <div class="uk-margin" *ngIf="isBitcoinClaim">
+          <label class="uk-form-label">Source Link:</label>
+          <div class="uk-form-controls uk-text-truncate">
+            <div class="uk-flex uk-flex-nowrap uk-text-truncate">
+              <div class="uk-width-auto block-hash-monospace uk-text-truncate" style="max-width: calc(100% - 35px);">{{ bitcoinTxid }}</div>
+              <div class="uk-width-auto block-hash-actions">
+                <ul class="uk-iconnav">
+                  <li><a ngxClipboard [cbContent]="bitcoinTxid" (cbOnSuccess)="copied()" uk-icon="icon: copy" title="Copy Source Link" uk-tooltip></a></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="uk-margin" *ngIf="!isBitcoinClaim && (transaction?.contents?.link || transaction?.contents?.source) && (blockType == 'open' || blockType == 'receive')">
           <label class="uk-form-label">Link (Source):</label>
           <div class="uk-form-controls uk-text-truncate">
             <div uk-grid class="uk-flex-nowrap uk-text-truncate">

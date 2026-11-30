@@ -10,9 +10,19 @@ export class ApiService {
   storeKey = `nanovault-active-difficulty`;
   constructor(private http: HttpClient, private node: NodeService, private appSettings: AppSettingsService) { }
 
-  private async request(action, data, skipError, url = '', validateResponse?): Promise<any> {
+  private async request(action, data, skipError, url = '', validateResponse?, forceEndpoint = false): Promise<any> {
     data.action = action;
-    const apiUrl = url === '' ? this.appSettings.settings.serverAPI : url;
+    data = this.normalizeFastcoinAddresses(data);
+    // Fastcoin must never send account reads or blocks to a public Nano RPC.
+    // Keep explicit work-server URLs intact. Standard wallet RPC and Fastcoin
+    // proof calls share the API URL selected in Nault Server Settings.
+    const isOffline = url === '' && this.appSettings.settings.serverName === 'offline';
+    const useFastcoinEndpoint = (url === '' || forceEndpoint) && !isOffline;
+    const apiUrl = forceEndpoint ? url : useFastcoinEndpoint ? this.appSettings.settings.serverAPI : url;
+    if (isOffline) {
+      this.node.setOffline(null);
+      return;
+    }
     if (!apiUrl) {
       this.node.setOffline(null); // offline mode
       return;
@@ -25,7 +35,7 @@ export class ApiService {
     let options: any = {
       responseType: 'json',
     };
-    if (this.appSettings.settings.serverAuth != null && this.appSettings.settings.serverAuth !== '') {
+    if (this.shouldSendAuthorization(apiUrl) && this.appSettings.settings.serverAuth != null && this.appSettings.settings.serverAuth !== '') {
       options =
         Object.assign(
           {},
@@ -65,10 +75,11 @@ export class ApiService {
             err.res
           );
         } else {
-          console.log('Node responded with error', err.status);
+          console.error('Fastcoin RPC request failed', { endpoint: apiUrl, action, status: err.status || 0,
+            response: typeof err.error === 'string' ? err.error.slice(0, 512) : err.message });
         }
 
-        if (this.appSettings.settings.serverName === 'random') {
+        if (!useFastcoinEndpoint && this.appSettings.settings.serverName === 'random') {
           // choose a new backend and do the request again
           this.appSettings.loadServerSettings();
           await this.sleep(1000); // delay if all servers are down
@@ -76,13 +87,32 @@ export class ApiService {
         } else {
           // hard exit
           if (err.status === 429) {
-            this.node.setOffline('Too Many Requests to the node. Try again later or choose a different node.');
+            this.node.setOffline('The Fastcoin node rate limited this request. Try again later.');
           } else {
-            this.node.setOffline();
+            this.node.setOffline(`Unable to read the Fastcoin node at ${apiUrl} (HTTP ${err.status || 'network error'}).`);
           }
           throw err;
         }
       });
+  }
+
+  private shouldSendAuthorization(apiUrl: string): boolean {
+    // The built-in Fastcoin node is loopback-only and its CORS policy does not
+    // allow Authorization preflights. Remote reverse proxies may use it, but
+    // must explicitly allow the header in their CORS response.
+    try {
+      const host = new URL(apiUrl, window.location.href).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      return !['localhost', '127.0.0.1', '::1'].includes(host);
+    } catch (_) { return true; }
+  }
+
+  private normalizeFastcoinAddresses(value: any): any {
+    if (typeof value === 'string') return value.replace(/^fast_/, 'nano_');
+    if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item));
+    if (value && typeof value === 'object') {
+      Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key]));
+    }
+    return value;
   }
 
   async accountsBalances(accounts: string[]): Promise<{balances: any }> {
@@ -114,8 +144,8 @@ export class ApiService {
     return await this.request('representatives_online', { }, false);
   }
 
-  async blocksInfo(blocks): Promise<{blocks: any, error?: string}> {
-    return await this.request('blocks_info', { hashes: blocks, pending: true, source: true }, false);
+  async blocksInfo(blocks, endpoint = ''): Promise<{blocks: any, error?: string}> {
+    return await this.request('blocks_info', { hashes: blocks, pending: true, source: true }, false, endpoint, undefined, !!endpoint);
   }
   async blockInfo(hash): Promise<any> {
     return await this.request('block_info', { hash: hash }, false);
@@ -123,7 +153,7 @@ export class ApiService {
   async blockCount(): Promise<{count: number, unchecked: number, cemented: number }> {
     return await this.request('block_count', { include_cemented: 'true'}, false);
   }
-  async workGenerate(hash, difficulty, workServer = ''): Promise<{ work: string }> {
+  async workGenerate(hash, difficulty, workServer = '', endpoint = ''): Promise<{ work: string }> {
     const validateResponse = (res) => {
       if(res.work == null) {
         return {
@@ -154,10 +184,19 @@ export class ApiService {
       };
     };
 
-    return await this.request('work_generate', { hash, difficulty }, workServer !== '', workServer, validateResponse);
+    if (workServer !== '') {
+      return await this.request('work_generate', { hash, difficulty }, true, workServer, validateResponse);
+    }
+    if (endpoint !== '') {
+      return await this.request('work_generate', { hash, difficulty }, false, endpoint, validateResponse, true);
+    }
+    return await this.request('work_generate', { hash, difficulty }, false, '', validateResponse);
   }
-  async process(block, subtype: TxType): Promise<{ hash: string, error?: string }> {
-    return await this.request('process', { block: JSON.stringify(block), watch_work: 'false', subtype: TxType[subtype] }, false);
+  async activeDifficulty(endpoint = ''): Promise<any> {
+    return await this.request('active_difficulty', {}, false, endpoint);
+  }
+  async process(block, subtype: TxType, endpoint = ''): Promise<{ hash: string, error?: string }> {
+    return await this.request('process', { block: JSON.stringify(block), watch_work: 'false', subtype: TxType[subtype] }, false, endpoint, undefined, !!endpoint);
   }
   async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
     // use unlimited count if 0
@@ -167,8 +206,8 @@ export class ApiService {
       return await this.request('account_history', { account, count, raw, offset, reverse}, false);
     }
   }
-  async accountInfo(account): Promise<any> {
-    return await this.request('account_info', { account, pending: true, representative: true, weight: true }, false);
+  async accountInfo(account, endpoint = ''): Promise<any> {
+    return await this.request('account_info', { account, pending: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
   }
   async pending(account, count): Promise<any> {
     return await this.request('pending', { account, count, source: true, include_only_confirmed: true }, false);

@@ -24,6 +24,8 @@ export class TransactionDetailsComponent implements OnInit {
   isStateBlock = true;
   isUnconfirmedBlock = false;
   blockHeight = -1;
+  isBitcoinClaim = false;
+  bitcoinTxid = '';
 
   toAccountID = '';
   fromAccountID = '';
@@ -71,6 +73,8 @@ export class TransactionDetailsComponent implements OnInit {
     this.blockType = '';
     this.amountRaw = new BigNumber(0);
     this.successorHash = '';
+    this.isBitcoinClaim = false;
+    this.bitcoinTxid = '';
     const hash = this.route.snapshot.params.transaction;
     this.hashID = hash;
 
@@ -161,6 +165,15 @@ export class TransactionDetailsComponent implements OnInit {
       fromAccount = legacyFromAccount;
     }
 
+    // A standard Nano state receive with no Fastcoin source block is a
+    // Bitcoin-backed claim. Its link contains the displayed Bitcoin txid.
+    const sourceLink = hashContents.link || hashContents.source || '';
+    this.isBitcoinClaim = this.isBitcoinClaimBlock(blockType, this.blockType, this.transaction?.source_account, sourceLink);
+    this.bitcoinTxid = this.isBitcoinClaim ? sourceLink.toLowerCase() : '';
+    if (this.isBitcoinClaim) {
+      fromAccount = '';
+    }
+
     this.toAccountID = toAccount;
     this.fromAccountID = fromAccount;
 
@@ -193,6 +206,21 @@ export class TransactionDetailsComponent implements OnInit {
 
   getBalanceFromDec(balance) {
     return new BigNumber(balance, 10);
+  }
+
+  isBitcoinClaimBlock(blockType: string, subtype: string, sourceAccount: string, link: string): boolean {
+    // Nano RPC represents an unresolved source as the literal "0". This is
+    // expected for a Bitcoin claim: the link is an external Bitcoin txid, not
+    // a Nano send block. A known Nano source has a nonzero source account.
+    const hasNoNanoSource = !sourceAccount || sourceAccount === '0';
+    return blockType === 'state'
+      && (subtype === 'open' || subtype === 'receive')
+      && hasNoNanoSource
+      && /^[0-9a-fA-F]{64}$/.test(link);
+  }
+
+  getBalanceForDisplay(balance) {
+    return this.isStateBlock ? this.getBalanceFromDec(balance) : this.getBalanceFromHex(balance);
   }
 
   copied() {

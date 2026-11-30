@@ -24,6 +24,14 @@
         <div class="health-icon"></div>
         <div class="label">{{ 'change-rep-widget.good-representative' | transloco }}</div>
       </div>
+      <div class="representative-health-row health-green" *ngSwitchCase="(rep.statusText == 'online')">
+        <div class="health-icon"></div>
+        <div class="label">{{ 'change-rep-widget.online-observed' | transloco }}</div>
+      </div>
+      <div class="representative-health-row health-unknown" *ngSwitchCase="(rep.statusText == 'not_observed')">
+        <div class="health-icon"></div>
+        <div class="label">{{ 'change-rep-widget.not-observed-by-node' | transloco }}</div>
+      </div>
       <div class="representative-health-row health-yellow" *ngSwitchCase="(rep.statusText == 'warn')">
         <div class="health-icon"></div>
         <div class="label">{{ 'change-rep-widget.acceptable-representative' | transloco }}</div>
@@ -75,6 +83,12 @@
         </p>
         <p class="uk-text-success" *ngSwitchCase="(rep.statusText == 'ok')">
           <span uk-icon="icon: check;"></span>{{ 'change-rep-widget.we-found-no-issues-with-uptime-or-weight' | transloco }}
+        </p>
+        <p *ngSwitchCase="(rep.statusText == 'online')">
+          The selected Fastcoin node recently observed this representative online. This is a local observation, not a network-wide availability guarantee.
+        </p>
+        <p *ngSwitchCase="(rep.statusText == 'not_observed')">
+          The selected Fastcoin node has not recently observed this representative. This does not prove it is offline everywhere.
         </p>
         <p *ngSwitchCase="(rep.statusText == 'warn')">
           {{ 'change-rep-widget.switching-to-a-different-representative-could-improve' | transloco }}

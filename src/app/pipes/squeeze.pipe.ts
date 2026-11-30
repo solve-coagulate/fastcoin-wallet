@@ -6,6 +6,7 @@ import { Pipe, PipeTransform } from '@angular/core';
 export class SqueezePipe implements PipeTransform {
 
   transform(value: any, args?: any): any {
+    if (typeof value === 'string') value = value.replace(/^nano_/, 'fast_');
     const arg = args ? args.split(',') || [] : [];
     const openingChars = arg[0] ? parseInt( arg[0], 10 ) : 10;
     const closingChars = arg[1] ? parseInt( arg[1], 10 ) : 5;

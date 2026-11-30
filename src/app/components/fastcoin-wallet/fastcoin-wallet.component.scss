@@ -1,0 +1,12 @@
+.fastcoin-funding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e5e5e5;
+}
+.funding-label { color: #777; font-size: 0.875rem; }
+.funding-address { overflow-wrap: anywhere; word-break: break-word; }
+.funding-warning { flex-basis: 100%; margin: 0; }
+.funding-qr { width: 128px; height: 128px; }

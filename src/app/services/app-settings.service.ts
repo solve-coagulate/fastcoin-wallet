@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import * as url from 'url';
 import { TranslocoService, getBrowserCultureLang, getBrowserLang } from '@ngneat/transloco';
+import { environment } from '../../environments/environment';
 
 export type WalletStore = 'localStorage'|'none';
 export type PoWSource = 'server'|'clientCPU'|'clientWebGL'|'best'|'custom';
@@ -25,6 +26,7 @@ interface AppSettings {
   serverAPI: string | null;
   serverWS: string | null;
   serverAuth: string | null;
+  bitcoinElectrumAPI: string | null;
   minimumReceive: string | null;
   walletVersion: number | null;
   lightModeEnabled: boolean;
@@ -40,7 +42,7 @@ export class AppSettingsService {
     displayDenomination: 'mnano',
     // displayPrefix: 'xrb',
     walletStore: 'localStorage',
-    displayCurrency: 'USD',
+    displayCurrency: '',
     defaultRepresentative: null,
     lockOnClose: 1,
     lockInactivityMinutes: 30,
@@ -50,10 +52,11 @@ export class AppSettingsService {
     customWorkServer: '',
     pendingOption: 'amount',
     decentralizedAliasesOption: 'disabled',
-    serverName: 'random',
-    serverAPI: null,
-    serverWS: null,
+    serverName: 'fastcoin',
+    serverAPI: environment.fastcoinNodeApi,
+    serverWS: environment.fastcoinNodeWs,
     serverAuth: null,
+    bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
     minimumReceive: '0.000001',
     walletVersion: 1,
     lightModeEnabled: false,
@@ -61,54 +64,7 @@ export class AppSettingsService {
   };
 
   serverOptions = [
-    {
-      name: 'Random',
-      value: 'random',
-      api: null,
-      ws: null,
-      auth: null,
-      shouldRandom: false,
-    },
-    {
-      name: 'Berry Pay',
-      value: 'berrypay',
-      api: 'https://xno-rpc.berrypay.org/proxy',
-      ws: 'wss://xno-rpc.berrypay.org/ws',
-      auth: null,
-      shouldRandom: true,
-    },
-    {
-      name: 'Rainstorm City',
-      value: 'rainstorm',
-      api: 'https://rainstorm.city/api',
-      ws: 'wss://rainstorm.city/websocket',
-      auth: null,
-      shouldRandom: true,
-    },
-    {
-      name: 'NanOslo',
-      value: 'nanoslo',
-      api: 'https://nanoslo.0x.no/proxy',
-      ws: 'wss://nanoslo.0x.no/websocket',
-      auth: null,
-      shouldRandom: true,
-    },
-    {
-      name: 'SomeNano',
-      value: 'somenano',
-      api: 'https://node.somenano.com/proxy',
-      ws: 'wss://node.somenano.com/websocket',
-      auth: null,
-      shouldRandom: true,
-    },
-    {
-      name: 'SpyNano (New Node - Use with caution)',
-      value: 'spynano',
-      api: 'https://node.spynano.org/proxy',
-      ws: 'wss://node.spynano.org/websocket',
-      auth: null,
-      shouldRandom: false,
-    },
+    { name: 'Fastcoin node', value: 'fastcoin', api: null, ws: environment.fastcoinNodeWs, auth: null, shouldRandom: false },
     {
       name: 'Custom',
       value: 'custom',
@@ -132,13 +88,9 @@ export class AppSettingsService {
     if (!server.api) return acc;
     acc.push( server.api.replace(/https?:\/\//g, '') );
     return acc;
-  }, [
-    'node.somenano.com'
-  ]);
+  }, ['[::1]:45100', '127.0.0.1:45100']);
 
-  constructor(
-    private translate: TranslocoService
-  ) { }
+  constructor(private translate: TranslocoService) { }
 
   loadAppSettings() {
     let settings: AppSettings = this.settings;
@@ -147,6 +99,8 @@ export class AppSettingsService {
       settings = JSON.parse(settingsStore);
     }
     this.settings = Object.assign(this.settings, settings);
+    // Fastcoin has no market-price feed yet. Never reuse a cached Nano quote.
+    this.settings.displayCurrency = '';
 
     if (this.settings.language === null) {
       const browserCultureLang = getBrowserCultureLang();
@@ -174,13 +128,7 @@ export class AppSettingsService {
     const matchingServerOption = this.serverOptions.find(d => d.value === this.settings.serverName);
 
     if (this.settings.serverName === 'random' || !matchingServerOption) {
-      const availableServers = this.serverOptions.filter(server => server.shouldRandom);
-      const randomServerOption = availableServers[Math.floor(Math.random() * availableServers.length)];
-      console.log('SETTINGS: Random', randomServerOption);
-
-      this.settings.serverAPI = randomServerOption.api;
-      this.settings.serverWS = randomServerOption.ws;
-      this.settings.serverName = 'random';
+      this.useFastcoinServer(true);
     } else if (this.settings.serverName === 'custom') {
       console.log('SETTINGS: Custom');
     } else if (this.settings.serverName === 'offline') {
@@ -190,10 +138,20 @@ export class AppSettingsService {
       this.settings.serverWS = matchingServerOption.ws;
     } else {
       console.log('SETTINGS: Found', matchingServerOption);
-      this.settings.serverName = matchingServerOption.value;
-      this.settings.serverAPI = matchingServerOption.api;
-      this.settings.serverWS = matchingServerOption.ws;
+      if (matchingServerOption.value === 'fastcoin') this.useFastcoinServer(false);
+      else {
+        this.settings.serverName = matchingServerOption.value;
+        this.settings.serverAPI = matchingServerOption.api;
+        this.settings.serverWS = matchingServerOption.ws;
+      }
     }
+  }
+
+  private useFastcoinServer(resetEndpoint: boolean): void {
+    const endpoint = environment.fastcoinNodeApi;
+    this.settings.serverName = 'fastcoin';
+    if (resetEndpoint || !this.settings.serverAPI) this.settings.serverAPI = endpoint;
+    if (resetEndpoint || !this.settings.serverWS) this.settings.serverWS = environment.fastcoinNodeWs;
   }
 
   saveAppSettings() {
@@ -225,7 +183,7 @@ export class AppSettingsService {
       displayDenomination: 'mnano',
       // displayPrefix: 'xrb',
       walletStore: 'localStorage',
-      displayCurrency: 'USD',
+      displayCurrency: '',
       defaultRepresentative: null,
       lockOnClose: 1,
       lockInactivityMinutes: 30,
@@ -235,10 +193,11 @@ export class AppSettingsService {
       customWorkServer: '',
       pendingOption: 'amount',
       decentralizedAliasesOption: 'disabled',
-      serverName: 'random',
-      serverAPI: null,
-      serverWS: null,
+      serverName: 'fastcoin',
+      serverAPI: environment.fastcoinNodeApi,
+      serverWS: environment.fastcoinNodeWs,
       serverAuth: null,
+      bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
       minimumReceive: '0.000001',
       walletVersion: 1,
       lightModeEnabled: false,

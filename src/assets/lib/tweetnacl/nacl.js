@@ -866,7 +866,7 @@ window.nacl = {};
   }
 
   function crypto_sign_open(m, sm, n, pk) {
-    var i, mlen;
+    var i, mlen, context;
     var t = new Uint8Array(32), h = new Uint8Array(64);
     var p = [gf(), gf(), gf(), gf()],
       q = [gf(), gf(), gf(), gf()];

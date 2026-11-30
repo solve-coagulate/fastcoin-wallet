@@ -11,42 +11,29 @@ export class PriceService {
     lastPrice: 0,
     lastPriceBTC: 0,
   };
-  lastPrice$ = new BehaviorSubject(1);
+  lastPrice$ = new BehaviorSubject(0);
 
   constructor(private http: HttpClient) {
     this.loadSavedPrice();
   }
 
   async getPrice(currency = 'USD') {
-    if (!currency) return; // No currency defined, do not refetch
-    const response: any = await this.http.get(`${this.apiUrl}`).toPromise();
-    if (!response) {
-      return this.price.lastPrice;
-    }
-
-    const quote = response.market_data.current_price;
-    const currencyPrice = quote[currency.toLowerCase()];
-    const btcPrice = quote.btc;
-
-    this.price.lastPrice = currencyPrice;
-    this.price.lastPriceBTC = btcPrice;
-
-    this.savePrice();
-
-    this.lastPrice$.next(currencyPrice);
-
-    return this.price.lastPrice;
+    // Fastcoin has no verified pricing source. Keep this service offline until one exists.
+    this.clearSavedPrice();
+    this.price = { lastPrice: 0, lastPriceBTC: 0 };
+    this.lastPrice$.next(0);
+    return 0;
   }
 
   loadSavedPrice() {
-    const priceData = localStorage.getItem(this.storeKey);
-    if (!priceData) return false;
-
-    this.price = JSON.parse(priceData);
+    this.clearSavedPrice();
+    return false;
   }
 
   savePrice() {
-    localStorage.setItem(this.storeKey, JSON.stringify(this.price));
+    this.clearSavedPrice();
   }
+
+  clearSavedPrice() { localStorage.removeItem(this.storeKey); }
 
 }

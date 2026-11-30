@@ -9,29 +9,15 @@ import {LedgerService} from './ledger.service';
 import { WalletAccount } from './wallet.service';
 import {BehaviorSubject} from 'rxjs';
 import { tools as nanocurrencyWebTools } from 'nanocurrency-web';
+import { FastcoinWalletService } from './fastcoin-wallet.service';
+import { FastcoinNodeService } from './fastcoin-node.service';
 const nacl = window['nacl'];
 
 @Injectable()
 export class NanoBlockService {
-  representativeAccounts = [
-    'nano_1x7biz69cem95oo7gxkrw6kzhfywq4x5dupw4z1bdzkb74dk9kpxwzjbdhhs', // NanoCrawler
-    'nano_1zuksmn4e8tjw1ch8m8fbrwy5459bx8645o9euj699rs13qy6ysjhrewioey', // Nanowallets.guide
-    'nano_3chartsi6ja8ay1qq9xg3xegqnbg1qx76nouw6jedyb8wx3r4wu94rxap7hg', // Nano Charts
-    'nano_1iuz18n4g4wfp9gf7p1s8qkygxw7wx9qfjq6a9aq68uyrdnningdcjontgar', // NanoTicker / Ricki
-    'nano_3msc38fyn67pgio16dj586pdrceahtn75qgnx7fy19wscixrc8dbb3abhbw6', // gr0vity
-    'nano_3patrick68y5btibaujyu7zokw7ctu4onikarddphra6qt688xzrszcg4yuo', // Patrick
-    'nano_1tk8h3yzkibbsti8upkfa69wqafz6mzfzgu8bu5edaay9k7hidqdunpr4tb6', // rsnano
-    'nano_3ekb6tp8ixtkibimyygepgkwckzhds9basxd5zfue4efjnxaan77gsnanick', // Nanick
-    'nano_1xckpezrhg56nuokqh6t1stjca67h37jmrp9qnejjkfgimx1msm9ehuaieuq', // Flying Amigos
-    'nano_3n7ky76t4g57o9skjawm8pprooz1bminkbeegsyt694xn6d31c6s744fjzzz', // Humble Nano
-    'nano_1wenanoqm7xbypou7x3nue1isaeddamjdnc3z99tekjbfezdbq8fmb659o7t', // WeNano
-  ];
-
   zeroHash = '0000000000000000000000000000000000000000000000000000000000000000';
 
   // https://docs.nano.org/releases/network-upgrades/#epoch-blocks
-  epochV2SignerAccount = 'nano_3qb6o6i1tkzr6jwr5s7eehfxwg9x6eemitdinbpi7u8bjjwsgqfj4wzser3x';
-
   newOpenBlock$: BehaviorSubject<boolean|false> = new BehaviorSubject(false);
 
   constructor(
@@ -40,15 +26,32 @@ export class NanoBlockService {
     private workPool: WorkPoolService,
     private notifications: NotificationService,
     private ledgerService: LedgerService,
-    public settings: AppSettingsService) { }
+    public settings: AppSettingsService,
+    private fastcoinWallet: FastcoinWalletService,
+    private fastcoinNode: FastcoinNodeService) { }
+
+  /** Capture the standard Nault API Server for one Fastcoin account operation. */
+  private captureFastcoinEndpoint(): string|null {
+    return this.settings.settings.serverName === 'fastcoin' || this.settings.settings.serverName === 'custom'
+      ? this.settings.settings.serverAPI : null;
+  }
+
+  private assertFastcoinEndpoint(endpoint: string|null): void {
+    if (endpoint !== null && (this.settings.settings.serverAPI !== endpoint
+      || (this.settings.settings.serverName !== 'fastcoin' && this.settings.settings.serverName !== 'custom'))) {
+      throw new Error('Fastcoin API Server changed during this operation; refresh the account and retry');
+    }
+  }
 
   async generateChange(walletAccount, representativeAccount, ledger = false) {
-    const toAcct = await this.api.accountInfo(walletAccount.id);
+    const endpoint = this.captureFastcoinEndpoint();
+    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    this.assertFastcoinEndpoint(endpoint);
     if (!toAcct) throw new Error(`Account must have an open block first`);
 
     const walletAccountPublicKey = this.util.account.getAccountPublicKey(walletAccount.id);
 
-    await this.validateAccount(toAcct, walletAccountPublicKey);
+    await this.validateAccount(toAcct, walletAccountPublicKey, endpoint);
 
     const balance = new BigNumber(toAcct.balance);
     const balanceDecimal = balance.toString(10);
@@ -71,9 +74,11 @@ export class NanoBlockService {
         balance: balanceDecimal,
       };
       try {
+        this.assertFastcoinEndpoint(endpoint);
         this.sendLedgerNotification();
         await this.ledgerService.updateCache(walletAccount.index, toAcct.frontier);
         const sig = await this.ledgerService.signBlock(walletAccount.index, ledgerBlock);
+        this.assertFastcoinEndpoint(endpoint);
         this.clearLedgerNotification();
         blockData.signature = sig.signature;
       } catch (err) {
@@ -82,6 +87,7 @@ export class NanoBlockService {
         return;
       }
     } else {
+      this.assertFastcoinEndpoint(endpoint);
       this.signStateBlock(walletAccount, blockData);
     }
 
@@ -90,9 +96,10 @@ export class NanoBlockService {
     }
 
     blockData.work = await this.workPool.getWork(toAcct.frontier, 1);
+    this.assertFastcoinEndpoint(endpoint);
     this.notifications.removeNotification('pow');
 
-    const processResponse = await this.api.process(blockData, TxType.change);
+    const processResponse = await this.api.process(blockData, TxType.change, endpoint || '');
     if (processResponse && processResponse.hash) {
       walletAccount.frontier = processResponse.hash;
       this.workPool.addWorkToCache(processResponse.hash, 1); // Add new hash into the work pool, high PoW threshold for change block
@@ -192,17 +199,20 @@ export class NanoBlockService {
   // }
 
   async generateSend(walletAccount, toAccountID, rawAmount, ledger = false) {
-    const fromAccount = await this.api.accountInfo(walletAccount.id);
+    const endpoint = this.captureFastcoinEndpoint();
+    const fromAccount = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    this.assertFastcoinEndpoint(endpoint);
     if (!fromAccount) throw new Error(`Unable to get account information for ${walletAccount.id}`);
 
     const walletAccountPublicKey = this.util.account.getAccountPublicKey(walletAccount.id);
 
-    await this.validateAccount(fromAccount, walletAccountPublicKey);
+    await this.validateAccount(fromAccount, walletAccountPublicKey, endpoint);
 
     const remaining = new BigNumber(fromAccount.balance).minus(rawAmount);
     const remainingDecimal = remaining.toString(10);
 
-    const representative = fromAccount.representative || (this.settings.settings.defaultRepresentative || this.getRandomRepresentative());
+    const representative = fromAccount.representative;
+    if (!representative) throw new Error('Fastcoin account has no representative. Configure the node representative before receiving or claiming funds.');
     const blockData = {
       type: 'state',
       account: walletAccount.id,
@@ -222,9 +232,11 @@ export class NanoBlockService {
         recipient: toAccountID,
       };
       try {
+        this.assertFastcoinEndpoint(endpoint);
         this.sendLedgerNotification();
         await this.ledgerService.updateCache(walletAccount.index, fromAccount.frontier);
         const sig = await this.ledgerService.signBlock(walletAccount.index, ledgerBlock);
+        this.assertFastcoinEndpoint(endpoint);
         this.clearLedgerNotification();
         blockData.signature = sig.signature;
       } catch (err) {
@@ -233,6 +245,7 @@ export class NanoBlockService {
         return;
       }
     } else {
+      this.assertFastcoinEndpoint(endpoint);
       this.signStateBlock(walletAccount, blockData);
     }
 
@@ -241,9 +254,10 @@ export class NanoBlockService {
     }
 
     blockData.work = await this.workPool.getWork(fromAccount.frontier, 1);
+    this.assertFastcoinEndpoint(endpoint);
     this.notifications.removeNotification('pow');
 
-    const processResponse = await this.api.process(blockData, TxType.send);
+    const processResponse = await this.api.process(blockData, TxType.send, endpoint || '');
     if (!processResponse || !processResponse.hash) throw new Error(processResponse.error || `Node returned an error`);
 
     walletAccount.frontier = processResponse.hash;
@@ -254,19 +268,23 @@ export class NanoBlockService {
   }
 
   async generateReceive(walletAccount, sourceBlock, ledger = false) {
-    const toAcct = await this.api.accountInfo(walletAccount.id);
+    const endpoint = this.captureFastcoinEndpoint();
+    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    this.assertFastcoinEndpoint(endpoint);
     const walletAccountPublicKey = this.util.account.getAccountPublicKey(walletAccount.id);
 
-    await this.validateAccount(toAcct, walletAccountPublicKey);
+    await this.validateAccount(toAcct, walletAccountPublicKey, endpoint);
 
     let workBlock = null;
 
     const openEquiv = !toAcct || !toAcct.frontier;
 
     const previousBlock = toAcct.frontier || this.zeroHash;
-    const representative = toAcct.representative || (this.settings.settings.defaultRepresentative || this.getRandomRepresentative());
+    const representative = toAcct.representative || this.getInitialRepresentative();
 
-    const srcBlockInfo = await this.api.blocksInfo([sourceBlock]);
+    this.assertFastcoinEndpoint(endpoint);
+    const srcBlockInfo = await this.api.blocksInfo([sourceBlock], endpoint || '');
+    this.assertFastcoinEndpoint(endpoint);
     const srcAmount = new BigNumber(srcBlockInfo.blocks[sourceBlock].amount);
     const newBalance = openEquiv ? srcAmount : new BigNumber(toAcct.balance).plus(srcAmount);
     const newBalanceDecimal = newBalance.toString(10);
@@ -294,12 +312,14 @@ export class NanoBlockService {
         ledgerBlock.previousBlock = toAcct.frontier;
       }
       try {
+        this.assertFastcoinEndpoint(endpoint);
         this.sendLedgerNotification();
         // On new accounts, we do not need to cache anything
         if (!openEquiv) {
           await this.ledgerService.updateCache(walletAccount.index, toAcct.frontier);
         }
         const sig = await this.ledgerService.signBlock(walletAccount.index, ledgerBlock);
+        this.assertFastcoinEndpoint(endpoint);
         this.notifications.removeNotification('ledger-sign');
         blockData.signature = sig.signature.toUpperCase();
       } catch (err) {
@@ -308,6 +328,7 @@ export class NanoBlockService {
         return;
       }
     } else {
+      this.assertFastcoinEndpoint(endpoint);
       this.signStateBlock(walletAccount, blockData);
     }
 
@@ -318,8 +339,9 @@ export class NanoBlockService {
 
     console.log('Get work for receive block');
     blockData.work = await this.workPool.getWork(workBlock, 1 / 64); // low PoW threshold since receive block
+    this.assertFastcoinEndpoint(endpoint);
     this.notifications.removeNotification('pow');
-    const processResponse = await this.api.process(blockData, openEquiv ? TxType.open : TxType.receive);
+    const processResponse = await this.api.process(blockData, openEquiv ? TxType.open : TxType.receive, endpoint || '');
     if (processResponse && processResponse.hash) {
       walletAccount.frontier = processResponse.hash;
       // Add new hash into the work pool, high PoW threshold since we don't know what the next one will be
@@ -404,7 +426,8 @@ export class NanoBlockService {
     return block; // return signed block (with or without work)
   }
 
-  async validateAccount(accountInfoUntrusted, accountPublicKey) {
+  async validateAccount(accountInfoUntrusted, accountPublicKey, endpoint: string|null = null) {
+    this.assertFastcoinEndpoint(endpoint);
     if (!accountInfoUntrusted) return;
 
     if (!accountInfoUntrusted.frontier || accountInfoUntrusted.frontier === this.zeroHash) {
@@ -420,7 +443,8 @@ export class NanoBlockService {
     }
 
     const frontierBlockResponseUntrusted =
-      await this.api.blocksInfo([ accountInfoUntrusted.frontier ]);
+      await this.api.blocksInfo([ accountInfoUntrusted.frontier ], endpoint || '');
+    this.assertFastcoinEndpoint(endpoint);
 
     const frontierBlockDataUntrusted =
       frontierBlockResponseUntrusted.blocks[accountInfoUntrusted.frontier];
@@ -454,7 +478,7 @@ export class NanoBlockService {
     if (frontierBlockDataUntrusted.subtype === 'epoch') {
       const isEpochV2BlockSignatureValid =
         nanocurrencyWebTools.verifyBlock(
-          this.util.account.getAccountPublicKey(this.epochV2SignerAccount),
+          this.util.account.getAccountPublicKey(FastcoinNodeService.epochSignerAddress),
           frontierBlockDataUntrusted.contents
         );
 
@@ -489,8 +513,10 @@ export class NanoBlockService {
     this.notifications.removeNotification('ledger-sign');
   }
 
-  getRandomRepresentative() {
-    return this.representativeAccounts[Math.floor(Math.random() * this.representativeAccounts.length)];
+  getInitialRepresentative(): string {
+    const representative = this.settings.settings.defaultRepresentative || this.fastcoinNode.config.representative;
+    if (!representative) throw new Error('Configure a Fastcoin node voting representative in Settings → Server Settings before opening an account.');
+    return representative.replace(/^fast_/, 'nano_');
   }
 
   // Subscribable event when a new open block and we should update the rep info

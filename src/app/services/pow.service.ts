@@ -14,6 +14,13 @@ const workerCount = Math.max(hardwareConcurrency - 1, 1);
 let workerList = [];
 export enum workState {'success', 'cancelled', 'error'}
 
+export interface PreparedWorkDifficulty {
+  endpoint: string;
+  networkMinimum: string;
+  multiplier: number;
+  difficulty: string;
+}
+
 @Injectable()
 export class PowService {
 
@@ -30,6 +37,9 @@ export class PowService {
   cpuWorkerResolve = null; // global worker promise to allow termination
   cpuWorkerReject = null; // global worker promise to allow termination
   shouldAbortGpuPow = false; // set to true to abort GPU pow
+  private cachedNetworkMinimum: { endpoint: string; value: string; expiresAt: number }|null = null;
+  private networkMinimumRequest: { endpoint: string; promise: Promise<string> }|null = null;
+  private readonly networkMinimumCacheMs = 30000;
 
   constructor(
     private appSettings: AppSettingsService,
@@ -52,30 +62,123 @@ export class PowService {
    * Get PoW for a hash.  If it's already being processed, return the promise.
    * Otherwise, add it into the queue and return when it is ready
    */
-  async getPow(hash, multiplier) {
-    const existingPoW = this.PoWPool.find(p => p.hash === hash);
-    if (existingPoW) {
-      return existingPoW.promise.promise; // Its okay if its resolved already
+  async getPow(hash, multiplier, prepared?: PreparedWorkDifficulty) {
+    let resolved = prepared || await this.prepareWorkDifficulty(multiplier);
+    while (true) {
+      // A caller may have spent time preparing work while the user changed
+      // Server Settings. Never queue work against a stale selection.
+      if (resolved.endpoint !== (this.appSettings.settings.serverAPI || '')) {
+        resolved = await this.prepareWorkDifficulty(multiplier);
+        continue;
+      }
+      const result = await this.addQueueItem(hash, resolved);
+      // The job itself is bound to the endpoint it was queued for. If settings
+      // changed while it ran, discard the result and prepare work for the new
+      // endpoint before returning anything to the wallet.
+      if (resolved.endpoint === (this.appSettings.settings.serverAPI || '')) return result;
+      resolved = await this.prepareWorkDifficulty(multiplier);
+    }
+  }
+
+  /**
+   * Resolve the active network minimum from the selected Fastcoin RPC endpoint.
+   * Cache entries are endpoint-scoped and expire quickly so switching servers
+   * cannot reuse a threshold from another network.
+   */
+  async prepareWorkDifficulty(multiplier: number): Promise<PreparedWorkDifficulty> {
+    while (true) {
+      const endpoint = this.appSettings.settings.serverAPI || '';
+      const networkMinimum = await this.getNetworkMinimum(endpoint);
+      // Settings can change while active_difficulty is in flight. Retry with
+      // the newly selected endpoint instead of returning a mismatched pair.
+      if (endpoint !== (this.appSettings.settings.serverAPI || '')) continue;
+      const effectiveMultiplier = this.effectiveMultiplier(multiplier);
+      const difficulty = this.util.nano.difficultyFromMultiplier(effectiveMultiplier, networkMinimum);
+      if (typeof difficulty !== 'string' || !/^[0-9a-fA-F]{1,16}$/.test(difficulty)) {
+        throw new Error('Fastcoin node produced an invalid proof-of-work threshold');
+      }
+      return { endpoint, networkMinimum, multiplier: effectiveMultiplier, difficulty };
+    }
+  }
+
+  public isEndpointCurrent(endpoint: string): boolean {
+    return endpoint === (this.appSettings.settings.serverAPI || '');
+  }
+
+  private isFastcoinEndpoint(): boolean {
+    // This Nault fork has only Fastcoin and custom server options. Custom means
+    // an operator-supplied Fastcoin endpoint; Nano's original server modes are
+    // not changed by this branch.
+    return this.appSettings.settings.serverName === 'fastcoin' || this.appSettings.settings.serverName === 'custom';
+  }
+
+  private effectiveMultiplier(multiplier: number): number {
+    if (!Number.isFinite(multiplier) || multiplier <= 0) {
+      throw new Error('Invalid proof-of-work multiplier');
+    }
+    // Fastcoin's node minimum is the lowest valid work. Nano's historical
+    // 1/64 receive-work behavior remains unchanged on Nano server modes.
+    return this.isFastcoinEndpoint() && multiplier < 1 ? 1 : multiplier;
+  }
+
+  private async getNetworkMinimum(endpoint: string): Promise<string> {
+    if (!this.isFastcoinEndpoint()) return baseThreshold;
+    if (!endpoint) throw new Error('Fastcoin API endpoint is unavailable; configure it in Server Settings before generating proof of work');
+
+    const now = Date.now();
+    if (this.cachedNetworkMinimum && this.cachedNetworkMinimum.endpoint === endpoint
+      && this.cachedNetworkMinimum.expiresAt > now) {
+      return this.cachedNetworkMinimum.value;
+    }
+    if (this.networkMinimumRequest && this.networkMinimumRequest.endpoint === endpoint) {
+      return this.networkMinimumRequest.promise;
     }
 
-    return this.addQueueItem(hash, multiplier);
+    const promise = this.api.activeDifficulty(endpoint).then(response => {
+      const value = response && response.network_minimum;
+      if (typeof value !== 'string' || !/^[0-9a-fA-F]{16}$/.test(value)
+        || BigInt('0x' + value) === BigInt(0)) {
+        throw new Error('Fastcoin node returned an invalid active_difficulty.network_minimum value');
+      }
+      const normalized = value.toLowerCase();
+      if (this.appSettings.settings.serverAPI === endpoint) {
+        this.cachedNetworkMinimum = { endpoint, value: normalized, expiresAt: Date.now() + this.networkMinimumCacheMs };
+      }
+      return normalized;
+    }).catch(error => {
+      const detail = error && error.message ? `: ${error.message}` : '';
+      throw new Error(`Unable to read proof-of-work minimum from Fastcoin API endpoint ${endpoint}${detail}`);
+    }).finally(() => {
+      if (this.networkMinimumRequest && this.networkMinimumRequest.promise === promise) this.networkMinimumRequest = null;
+    });
+    this.networkMinimumRequest = { endpoint, promise };
+    return promise;
   }
 
   /**
    * Add a new hash into the queue to perform work on.
    * Returns a promise that is resolved when work is completed
    */
-  addQueueItem(hash, multiplier) {
-    const existingPoW = this.PoWPool.find(p => p.hash === hash);
+  private queueKey(hash: string, endpoint: string, difficulty: string): string {
+    return `${hash}:${endpoint}:${difficulty.toLowerCase()}`;
+  }
+
+  addQueueItem(hash, prepared: PreparedWorkDifficulty) {
+    const key = this.queueKey(hash, prepared.endpoint, prepared.difficulty);
+    const existingPoW = this.PoWPool.find(p => p.key === key);
     if (existingPoW) {
       return existingPoW.promise.promise;
     }
 
     const queueItem = {
       hash,
+      key,
+      endpoint: prepared.endpoint,
+      difficulty: prepared.difficulty,
       work: null,
       promise: this.getDeferredPromise(),
-      multiplier: multiplier,
+      multiplier: prepared.multiplier,
+      networkMinimum: prepared.networkMinimum,
     };
 
     this.PoWPool.push(queueItem);
@@ -150,12 +253,15 @@ export class PowService {
         localMultiplier = queueItem.multiplier;
       }
     }
+    localMultiplier = this.effectiveMultiplier(Number(localMultiplier));
 
-    const work = {state: null, work: ''};
+    const work: any = {state: null, work: ''};
+    let workThreshold = queueItem.difficulty;
     switch (powSource) {
       default:
       case 'server':
-        const serverWork = await this.getHashServer(queueItem.hash, queueItem.multiplier);
+        const serverWork = await this.getHashServer(queueItem.hash, queueItem.multiplier, '', queueItem.networkMinimum,
+          queueItem.endpoint, queueItem.difficulty);
         if (serverWork) {
           work.work = serverWork;
           work.state = workState.success;
@@ -165,7 +271,8 @@ export class PowService {
         break;
       case 'clientCPU':
         try {
-          work.work = await this.getHashCPUWorker(queueItem.hash, localMultiplier);
+          workThreshold = this.util.nano.difficultyFromMultiplier(localMultiplier, queueItem.networkMinimum);
+          work.work = await this.getHashCPUWorker(queueItem.hash, localMultiplier, queueItem.networkMinimum);
           work.state = workState.success;
         } catch (state) {
           work.state = state;
@@ -173,7 +280,8 @@ export class PowService {
         break;
       case 'clientWebGL':
         try {
-          work.work = await this.getHashWebGL(queueItem.hash, localMultiplier);
+          workThreshold = this.util.nano.difficultyFromMultiplier(localMultiplier, queueItem.networkMinimum);
+          work.work = await this.getHashWebGL(queueItem.hash, localMultiplier, queueItem.networkMinimum);
           work.state = workState.success;
         } catch (state) {
           work.state = state;
@@ -185,7 +293,8 @@ export class PowService {
         const allowLocalMulti = workServer !== '' &&
           this.appSettings.knownApiEndpoints.every(endpointUrl => !workServer.includes(endpointUrl));
 
-        const customWork = await this.getHashServer(queueItem.hash, allowLocalMulti ? localMultiplier : queueItem.multiplier, workServer);
+        const customWork = await this.getHashServer(queueItem.hash, allowLocalMulti ? localMultiplier : queueItem.multiplier, workServer, queueItem.networkMinimum);
+        workThreshold = this.util.nano.difficultyFromMultiplier(allowLocalMulti ? localMultiplier : queueItem.multiplier, queueItem.networkMinimum);
         if (customWork) {
           work.work = customWork;
           work.state = workState.success;
@@ -200,7 +309,19 @@ export class PowService {
     this.processingQueueItem = false;
 
     if (work.state === workState.success) {
+      try {
+        if (!this.util.nano.validateWork(queueItem.hash, workThreshold, work.work)) {
+          throw new Error('Generated work does not meet the requested proof-of-work threshold');
+        }
+      } catch (error) {
+        work.state = workState.error;
+      }
+    }
+
+    if (work.state === workState.success) {
       queueItem.work = work.work;
+      work.endpoint = queueItem.endpoint;
+      work.difficulty = workThreshold;
       queueItem.promise.resolve(work);
     } else {
       // this.notifications.sendError(`Unable to generate work for ${queueItem.hash} using ${powSource}`);
@@ -217,12 +338,13 @@ export class PowService {
   /**
    * Actual PoW functions
    */
-  async getHashServer(hash, multiplier, workServer = '') {
-    const newThreshold = this.util.nano.difficultyFromMultiplier(multiplier, baseThreshold);
+  async getHashServer(hash, multiplier, workServer = '', networkMinimum = baseThreshold, endpoint = '', difficulty = '') {
+    const effectiveMultiplier = this.effectiveMultiplier(Number(multiplier));
+    const newThreshold = difficulty || this.util.nano.difficultyFromMultiplier(effectiveMultiplier, networkMinimum);
     const serverString = workServer === '' ? 'external' : 'custom';
     console.log('Generating work with multiplier ' + multiplier + ' at threshold ' +
       newThreshold + ' using ' + serverString + ' server for hash: ', hash);
-    return await this.api.workGenerate(hash, newThreshold, workServer)
+    return await this.api.workGenerate(hash, newThreshold, workServer, endpoint)
     .then(work => work.work)
     // Do not fallback to CPU pow. Let the user decide
     // .catch(async err => await this.getHashCPUWorker(hash, multiplier))
@@ -248,7 +370,7 @@ export class PowService {
   /**
    * Generate PoW using CPU and WebWorkers
    */
-  async getHashCPUWorker(hash, multiplier) {
+  async getHashCPUWorker(hash, multiplier, networkMinimum = baseThreshold) {
     this.checkPowProcessLength(); // start alert timer
     // console.log('Generating work using CPU for', hash);
 
@@ -267,7 +389,8 @@ export class PowService {
     */
 
     // calculate threshold from multiplier
-    const newThreshold = this.util.nano.difficultyFromMultiplier(multiplier, baseThreshold);
+    const effectiveMultiplier = this.effectiveMultiplier(Number(multiplier));
+    const newThreshold = this.util.nano.difficultyFromMultiplier(effectiveMultiplier, networkMinimum);
     const work = () => new Promise<void>((resolve, reject) => {
       this.cpuWorkerResolve = resolve;
       this.cpuWorkerReject = reject;
@@ -303,9 +426,10 @@ export class PowService {
   /**
    * Generate PoW using WebGL
    */
-  getHashWebGL(hash, multiplier) {
+  getHashWebGL(hash, multiplier, networkMinimum = baseThreshold) {
     this.checkPowProcessLength(); // start alert timer
-    const newThreshold = this.util.nano.difficultyFromMultiplier(multiplier, baseThreshold);
+    const effectiveMultiplier = this.effectiveMultiplier(Number(multiplier));
+    const newThreshold = this.util.nano.difficultyFromMultiplier(effectiveMultiplier, networkMinimum);
     console.log('Generating work with multiplier ' + multiplier + ' at threshold ' + newThreshold + ' using WebGL for hash: ', hash);
 
     const response = this.getDeferredPromise();

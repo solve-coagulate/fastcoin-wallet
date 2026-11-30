@@ -1,4 +1,5 @@
-import { Component, OnInit, Renderer2 } from '@angular/core';
+import { FastcoinElectrumService } from '../../services/fastcoin-electrum.service';
+import { Component, OnDestroy, OnInit, Renderer2 } from '@angular/core';
 import {WalletService} from '../../services/wallet.service';
 import {NotificationService} from '../../services/notification.service';
 import {AppSettingsService} from '../../services/app-settings.service';
@@ -11,10 +12,31 @@ import {WebsocketService} from '../../services/websocket.service';
 import {NodeService} from '../../services/node.service';
 import {UtilService} from '../../services/util.service';
 import {BehaviorSubject} from 'rxjs';
+import {Subscription} from 'rxjs';
 import {RepresentativeService} from '../../services/representative.service';
 import {NinjaService} from '../../services/ninja.service';
 import {QrModalService} from '../../services/qr-modal.service';
 import { TranslocoService } from '@ngneat/transloco';
+import { FastcoinNodeService } from '../../services/fastcoin-node.service';
+import { FastcoinAddressService } from '../../services/fastcoin-address.service';
+
+export function parseHttpApiServer(address: string): string | null {
+  const candidate = address.trim();
+  // WHATWG URL parsing repairs some malformed inputs (for example,
+  // "http:///path"), so require an explicit scheme and authority first.
+  if (/[\\\u0000-\u001f\u007f]/.test(candidate)
+    || !/^https?:\/\/[^/?#]+(?:[/?#]|$)/i.test(candidate)) return null;
+
+  try {
+    const parsed = new URL(candidate);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+      return candidate;
+    }
+  } catch (_) {
+    // Invalid user input is handled by the existing settings warning.
+  }
+  return null;
+}
 
 @Component({
   selector: 'app-configure-app',
@@ -22,7 +44,7 @@ import { TranslocoService } from '@ngneat/transloco';
   styleUrls: ['./configure-app.component.css']
 })
 
-export class ConfigureAppComponent implements OnInit {
+export class ConfigureAppComponent implements OnInit, OnDestroy {
 
   constructor(
     private walletService: WalletService,
@@ -40,16 +62,18 @@ export class ConfigureAppComponent implements OnInit {
     private ninja: NinjaService,
     private renderer: Renderer2,
     private qrModalService: QrModalService,
-    private translocoService: TranslocoService) { }
+    private translocoService: TranslocoService,
+    private fastcoinNode: FastcoinNodeService,
+    private fastcoinAddresses: FastcoinAddressService) { }
   wallet = this.walletService.wallet;
 
   languages = this.translocoService.getAvailableLangs() as [{id: string, label: string}];
   selectedLanguage = this.languages[0].id;
 
   denominations = [
-    { name: 'XNO', value: 'mnano' },
-    { name: 'knano', value: 'knano' },
-    { name: 'nano', value: 'nano' },
+    { name: 'FAST', value: 'mnano' },
+    { name: 'milliFAST', value: 'knano' },
+    { name: 'microFAST', value: 'nano' },
   ];
   selectedDenomination = this.denominations[0].value;
 
@@ -61,39 +85,6 @@ export class ConfigureAppComponent implements OnInit {
 
   currencies = [
     { name: this.translocoService.translate('configure-app.currencies.none'), value: '' },
-    { name: 'USD - US Dollar', value: 'USD' },
-    { name: 'BTC - Bitcoin', value: 'BTC' },
-    { name: 'AUD - Australian Dollar', value: 'AUD' },
-    { name: 'BRL - Brazilian Real', value: 'BRL' },
-    { name: 'CAD - Canadian Dollar', value: 'CAD' },
-    { name: 'CHF - Swiss Franc', value: 'CHF' },
-    { name: 'CLP - Chilean Peso', value: 'CLP' },
-    { name: 'CNY - Chinese Yuan', value: 'CNY' },
-    { name: 'CZK - Czech Koruna', value: 'CZK' },
-    { name: 'DKK - Danish Krown', value: 'DKK' },
-    { name: 'EUR - Euro', value: 'EUR' },
-    { name: 'GBP - British Pound', value: 'GBP' },
-    { name: 'HKD - Hong Kong Dollar', value: 'HKD' },
-    { name: 'HUF - Hungarian Forint', value: 'HUF' },
-    { name: 'IDR - Indonesian Rupiah', value: 'IDR' },
-    { name: 'ILS - Israeli New Shekel', value: 'ILS' },
-    { name: 'INR - Indian Rupee', value: 'INR' },
-    { name: 'JPY - Japanese Yen', value: 'JPY' },
-    { name: 'KRW - South Korean Won', value: 'KRW' },
-    { name: 'MXN - Mexican Peso', value: 'MXN' },
-    { name: 'MYR - Malaysian Ringgit', value: 'MYR' },
-    { name: 'NOK - Norwegian Krone', value: 'NOK' },
-    { name: 'NZD - New Zealand Dollar', value: 'NZD' },
-    { name: 'PHP - Philippine Piso', value: 'PHP' },
-    { name: 'PKR - Pakistani Rupee', value: 'PKR' },
-    { name: 'PLN - Polish Zloty', value: 'PLN' },
-    { name: 'RUB - Russian Ruble', value: 'RUB' },
-    { name: 'SEK - Swedish Krona', value: 'SEK' },
-    { name: 'SGD - Singapore Dollar', value: 'SGD' },
-    { name: 'THB - Thai Baht', value: 'THB' },
-    { name: 'TRY - Turkish Lira', value: 'TRY' },
-    { name: 'TWD - New Taiwan Dollar', value: 'TWD' },
-    { name: 'ZAR - South African Rand', value: 'ZAR' },
   ];
   selectedCurrency = this.currencies[0].value;
 
@@ -174,6 +165,13 @@ export class ConfigureAppComponent implements OnInit {
   serverAPIUpdated = null;
   serverWS = null;
   serverAuth = null;
+  bitcoinElectrumAPI = null;
+  bitcoinNetwork: 'mainnet'|'regtest'|'testnet4' = 'regtest';
+  bitcoinDiagnostics: any = null;
+  bitcoinDiagnosticsError = '';
+  bitcoinDiagnosticsLoading = false;
+  fastcoinNetworkId = '';
+  fastcoinRepresentative = '';
   minimumReceive = null;
 
   nodeBlockCount = null;
@@ -188,39 +186,62 @@ export class ConfigureAppComponent implements OnInit {
   shouldRandom = null;
 
   customWorkServer = '';
+  private fastcoinProfileSubscription: Subscription;
 
   showServerValues = () => this.selectedServer && this.selectedServer !== 'random' && this.selectedServer !== 'offline';
   showStatValues = () => this.selectedServer && this.selectedServer !== 'offline';
-  showServerConfigs = () => this.selectedServer && this.selectedServer === 'custom';
+  showServerConfigs = () => this.selectedServer && (this.selectedServer === 'custom' || this.selectedServer === 'fastcoin');
 
   async ngOnInit() {
     this.loadFromSettings();
+    this.fastcoinProfileSubscription = this.fastcoinNode.profileUpdated.subscribe(() => this.loadFastcoinProfile());
     this.updateNodeStats();
 
     setTimeout(() => this.populateRepresentativeList(), 500);
   }
 
+  ngOnDestroy(): void {
+    this.fastcoinProfileSubscription?.unsubscribe();
+  }
+
+  private loadFastcoinProfile(): void {
+    const settings = this.appSettings.settings;
+    this.selectedServer = settings.serverName;
+    this.serverAPI = settings.serverAPI;
+    this.serverAPIUpdated = this.serverAPI;
+    this.serverWS = settings.serverWS;
+    this.serverAuth = settings.serverAuth;
+    this.bitcoinElectrumAPI = settings.bitcoinElectrumAPI;
+    this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
+    this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
+    this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
+    this.defaultRepresentative = settings.defaultRepresentative
+      ? settings.defaultRepresentative.replace(/^nano_/, 'fast_') : null;
+    if (this.defaultRepresentative) this.validateRepresentative();
+    this.updateNodeStats();
+  }
+
+  async refreshBitcoinDiagnostics(): Promise<void> {
+    if (this.bitcoinDiagnosticsLoading || !this.bitcoinElectrumAPI) return;
+    this.bitcoinDiagnosticsLoading = true;
+    this.bitcoinDiagnosticsError = '';
+    try {
+      this.bitcoinDiagnostics = await this.fastcoinNode.bitcoinStatus(this.bitcoinElectrumAPI);
+    } catch (error) {
+      this.bitcoinDiagnosticsError = error.message || 'Bitcoin verifier diagnostics are unavailable';
+      this.bitcoinDiagnostics = null;
+    } finally {
+      this.bitcoinDiagnosticsLoading = false;
+    }
+  }
+
   async populateRepresentativeList() {
     // add trusted/regular local reps to the list
     const localReps = this.repService.getSortedRepresentatives();
-    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)) );
-
-    if (this.serverAPI) {
-      const verifiedReps = await this.ninja.recommendedRandomized();
-
-      // add random recommended reps to the list
-      for (const representative of verifiedReps) {
-        const temprep = {
-          id: representative.account,
-          name: representative.alias
-        };
-
-        this.representativeList.push(temprep);
-      }
-    }
+    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
 
     // add untrusted local reps to the list
-    this.representativeList.push( ...localReps.filter(rep => (rep.warn)) );
+    this.representativeList.push( ...localReps.filter(rep => (rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
   }
 
   async updateNodeStats(refresh= false) {
@@ -297,9 +318,14 @@ export class ConfigureAppComponent implements OnInit {
     this.serverAPIUpdated = this.serverAPI;
     this.serverWS = settings.serverWS;
     this.serverAuth = settings.serverAuth;
+    this.bitcoinElectrumAPI = settings.bitcoinElectrumAPI;
+    this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
+    this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
+    this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
 
     this.minimumReceive = settings.minimumReceive;
-    this.defaultRepresentative = settings.defaultRepresentative;
+    this.defaultRepresentative = settings.defaultRepresentative
+      ? settings.defaultRepresentative.replace(/^nano_/, 'fast_') : null;
     if (this.defaultRepresentative) {
       this.validateRepresentative();
     }
@@ -387,7 +413,8 @@ export class ConfigureAppComponent implements OnInit {
     || (pendingOption !== 'manual' && pendingOption !== this.appSettings.settings.pendingOption);
 
     if (this.defaultRepresentative && this.defaultRepresentative.length) {
-      const valid = this.util.account.isValidAccount(this.defaultRepresentative);
+      const valid = this.defaultRepresentative.startsWith('fast_')
+        && this.util.account.isValidAccount(this.defaultRepresentative.replace(/^fast_/, 'nano_'));
       if (!valid) {
         return this.notifications.sendWarning(
           this.translocoService.translate('configure-app.default-representative-is-not-a-valid-account')
@@ -445,7 +472,7 @@ export class ConfigureAppComponent implements OnInit {
       pendingOption: pendingOption,
       decentralizedAliasesOption: decentralizedAliasesOption,
       minimumReceive: minReceive,
-      defaultRepresentative: this.defaultRepresentative || null,
+      defaultRepresentative: this.defaultRepresentative ? this.defaultRepresentative.replace(/^fast_/, 'nano_') : null,
     };
 
     this.appSettings.setAppSettings(newSettings);
@@ -465,12 +492,15 @@ export class ConfigureAppComponent implements OnInit {
       serverAPI: null,
       serverWS: null,
       serverAuth: null,
+      bitcoinElectrumAPI: this.appSettings.settings.bitcoinElectrumAPI,
     };
 
-    // Custom... do some basic validation
-    if (this.serverAPI != null && this.serverAPI.trim().length > 1) {
-      if (this.serverAPI.startsWith('https://') || this.serverAPI.startsWith('http://')) {
-        newSettings.serverAPI = this.serverAPI;
+    // Validate with the URL parser before deriving Fastcoin's websocket URL;
+    // startsWith() alone accepts malformed addresses and lets URL() throw.
+    if (this.serverAPI != null && this.serverAPI.trim().length > 0) {
+      const apiServer = parseHttpApiServer(this.serverAPI);
+      if (apiServer) {
+        newSettings.serverAPI = apiServer;
       } else {
         return this.notifications.sendWarning(this.translocoService.translate('configure-app.custom-api-server-has-an-invalid-address'));
       }
@@ -488,8 +518,43 @@ export class ConfigureAppComponent implements OnInit {
       newSettings.serverAuth = this.serverAuth;
     }
 
+    if (this.selectedServer === 'fastcoin' || this.selectedServer === 'custom') {
+      try {
+        newSettings.bitcoinElectrumAPI = null;
+        if (this.bitcoinElectrumAPI?.trim()) {
+          newSettings.bitcoinElectrumAPI = FastcoinElectrumService.normalizeEndpoint(this.bitcoinElectrumAPI.trim());
+        }
+      } catch (error) {
+        return this.notifications.sendWarning(error.message || 'Invalid Bitcoin Electrum service URL');
+      }
+    }
+
+    // The built-in Nault server configuration is the source of truth for the
+    // Fastcoin RPC endpoint and its Bitcoin proof network.
+    if (this.selectedServer === 'fastcoin' || this.selectedServer === 'custom') {
+      try {
+        if (!this.fastcoinRepresentative || !this.fastcoinAddresses.isValid(this.fastcoinRepresentative)) {
+          return this.notifications.sendWarning('Enter a valid FAST representative address for the Fastcoin node.');
+        }
+        const { bitcoinNetwork, networkId, requiredConfirmations } = this.fastcoinNode.config;
+        this.fastcoinNode.saveConfig({ bitcoinNetwork: this.bitcoinNetwork,
+          networkId: this.fastcoinNetworkId, representative: this.fastcoinRepresentative,
+          requiredConfirmations: bitcoinNetwork === this.bitcoinNetwork && networkId === this.fastcoinNetworkId.toLowerCase()
+            ? requiredConfirmations : undefined });
+      } catch (e) {
+        return this.notifications.sendWarning(e.message || 'Invalid Fastcoin node settings');
+      }
+    }
+
     this.appSettings.setAppSettings(newSettings);
     this.appSettings.loadAppSettings();
+    if (this.selectedServer === 'fastcoin' || (this.selectedServer === 'custom' && newSettings.bitcoinElectrumAPI)) {
+      try {
+        await this.fastcoinNode.syncNodeProfile();
+      } catch (error) {
+        this.notifications.sendWarning(error.message || 'Unable to read the Fastcoin node profile');
+      }
+    }
 
     this.notifications.sendSuccess(this.translocoService.translate('configure-app.server-settings-successfully-updated'));
 
@@ -506,7 +571,8 @@ export class ConfigureAppComponent implements OnInit {
   }
 
   searchRepresentatives() {
-    if (this.defaultRepresentative && !this.util.account.isValidAccount(this.defaultRepresentative)) this.repStatus = 0;
+    if (this.defaultRepresentative && (!this.defaultRepresentative.startsWith('fast_')
+      || !this.util.account.isValidAccount(this.defaultRepresentative.replace(/^fast_/, 'nano_')))) this.repStatus = 0;
     else this.repStatus = null;
 
     this.showRepresentatives = true;
@@ -537,13 +603,15 @@ export class ConfigureAppComponent implements OnInit {
       return;
     }
 
-    const rep = this.repService.getRepresentative(this.defaultRepresentative);
-    const ninjaRep = await this.ninja.getAccount(this.defaultRepresentative);
+    if (!this.defaultRepresentative.startsWith('fast_')
+      || !this.util.account.isValidAccount(this.defaultRepresentative.replace(/^fast_/, 'nano_'))) {
+      this.representativeListMatch = '';
+      return;
+    }
+    const rep = this.repService.getRepresentative(this.defaultRepresentative.replace(/^fast_/, 'nano_'));
 
     if (rep) {
       this.representativeListMatch = rep.name;
-    } else if (ninjaRep) {
-      this.representativeListMatch = ninjaRep.alias;
     } else {
       this.representativeListMatch = '';
     }
@@ -551,8 +619,18 @@ export class ConfigureAppComponent implements OnInit {
 
   // When changing the Server Config option, prefill values
   serverConfigChange(newServer) {
+    if (newServer === 'fastcoin') {
+      this.serverAPI = this.appSettings.settings.serverAPI;
+      this.serverAPIUpdated = this.serverAPI;
+      this.serverWS = this.appSettings.settings.serverWS || this.fastcoinNode.websocketEndpoint();
+      this.bitcoinElectrumAPI = this.appSettings.settings.bitcoinElectrumAPI;
+      this.serverAuth = null;
+      this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
+      this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
+      this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
+    }
     const custom = this.serverOptions.find(c => c.value === newServer);
-    if (custom) {
+    if (custom && newServer !== 'fastcoin') {
       this.serverAPI = custom.api;
       this.serverAPIUpdated = null;
       this.serverWS = custom.ws;

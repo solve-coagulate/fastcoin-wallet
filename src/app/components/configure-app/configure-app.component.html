@@ -186,7 +186,7 @@
                   <div uk-grid>
                     <div class="uk-width-1-1">
                       <div class="uk-inline uk-width-1-1">
-                        <label class="uk-form-icon uk-link-reset uk-link-muted xno-symbol" for="form-horizontal-amount"></label>
+                        <label class="uk-form-icon uk-link-reset uk-link-muted fast-symbol" for="form-horizontal-amount">F</label>
                         <input [(ngModel)]="minimumReceive" class="uk-input" style="padding-left: 52px !important;" id="form-horizontal-text4" type="text" [placeholder]="t('configure-app.leave-blank-to-accept-transactions-of-any-amount')">
                       </div>
 
@@ -278,6 +278,30 @@
                 </div>
               </div>
 
+              <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
+                <label class="uk-form-label" for="fastcoin-bitcoin-network">Bitcoin proof network</label>
+                <div class="uk-form-controls">
+                  <select id="fastcoin-bitcoin-network" class="uk-select" [(ngModel)]="bitcoinNetwork">
+                    <option value="mainnet">Bitcoin mainnet</option>
+                    <option value="regtest">Bitcoin regtest</option>
+                    <option value="testnet4">Bitcoin testnet4</option>
+                  </select>
+                </div>
+              </div>
+              <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
+                <label class="uk-form-label" for="fastcoin-network-id">Fastcoin network ID</label>
+                <div class="uk-form-controls">
+                  <input id="fastcoin-network-id" class="uk-input" [(ngModel)]="fastcoinNetworkId" maxlength="64" placeholder="32-byte hexadecimal ID">
+                </div>
+              </div>
+              <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
+                <label class="uk-form-label" for="fastcoin-representative">Node voting representative</label>
+                <div class="uk-form-controls">
+                  <input id="fastcoin-representative" class="uk-input" [(ngModel)]="fastcoinRepresentative" placeholder="fast_…">
+                  <span class="uk-text-meta">Set the FAST account whose delegated weight the node uses to vote. This is required for first receives and claims.</span>
+                </div>
+              </div>
+
             </div>
           </div>
 
@@ -336,6 +360,7 @@
                     <span class="uk-text-meta">
                       {{ 'configure-app.this-has-to-be-a-valid-authorization-header' | transloco }}<br>
                       <i>{{ 'configure-app.for-example-using-basic-auth' | transloco }}</i>
+                      <span *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'"><br>Loopback Fastcoin endpoints omit Authorization. For a remote proxy, configure CORS to allow Authorization and Content-Type.</span>
                     </span>
                   </div>
                 </div>
@@ -421,6 +446,28 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <div class="uk-width-1-1" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
+            <div class="uk-form-horizontal uk-margin">
+              <label class="uk-form-label uk-text-right" for="bitcoin-electrum-api">Bitcoin Electrum service</label>
+              <div class="uk-form-controls">
+                <input id="bitcoin-electrum-api" [(ngModel)]="bitcoinElectrumAPI" class="uk-input"
+                  type="url" placeholder="https://example.com/electrum">
+              </div>
+            </div>
+            <details class="uk-text-small">
+              <summary>Bitcoin verifier diagnostics</summary>
+              <p class="uk-text-meta">Read-only status from the Bitcoin Electrum service.</p>
+              <button class="uk-button uk-button-default uk-button-small" type="button" (click)="refreshBitcoinDiagnostics()" [disabled]="bitcoinDiagnosticsLoading || !bitcoinElectrumAPI">
+                {{bitcoinDiagnosticsLoading ? 'Reading…' : 'Refresh diagnostics'}}
+              </button>
+              <div class="uk-margin-small-top" *ngIf="bitcoinDiagnostics">
+                <div>Status: {{bitcoinDiagnostics.status}}</div>
+                <div>Validated headers: {{bitcoinDiagnostics.localHeight | number}}<ng-container *ngIf="bitcoinDiagnostics.remoteTipHeight !== null"> / {{bitcoinDiagnostics.remoteTipHeight | number}}</ng-container></div>
+              </div>
+              <div class="uk-text-danger uk-margin-small-top" *ngIf="bitcoinDiagnosticsError">{{bitcoinDiagnosticsError}}</div>
+            </details>
           </div>
 
         </div>

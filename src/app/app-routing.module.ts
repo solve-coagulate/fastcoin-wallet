@@ -25,6 +25,7 @@ import { MultisigComponent } from './components/multisig/multisig.component';
 import { KeygeneratorComponent } from './components/keygenerator/keygenerator.component';
 
 const routes: Routes = [
+  { path: 'fastcoin', redirectTo: 'accounts', pathMatch: 'full' },
   { path: '', component: WelcomeComponent },
   { path: 'accounts', component: AccountsComponent },
   { path: 'account/:account', component: AccountDetailsComponent },

@@ -97,30 +97,17 @@ export class RepresentativesComponent implements OnInit {
 
     this.populateRepresentativeList();
 
-    await this.loadRecommendedReps();
+    this.recommendedReps = [];
+    this.recommendedRepsPaginated = [];
   }
 
   async populateRepresentativeList() {
     // add trusted/regular local reps to the list
     const localReps = this.representativeService.getSortedRepresentatives();
-    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)) );
-
-    if (this.settings.settings.serverAPI) {
-      const verifiedReps = await this.ninja.recommendedRandomized();
-
-      // add random recommended reps to the list
-      for (const representative of verifiedReps) {
-        const temprep = {
-          id: representative.account,
-          name: representative.alias
-        };
-
-        this.representativeList.push(temprep);
-      }
-    }
+    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
 
     // add untrusted local reps to the list
-    this.representativeList.push( ...localReps.filter(rep => (rep.warn)) );
+    this.representativeList.push( ...localReps.filter(rep => (rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
   }
 
   getAccountLabel(account) {
@@ -212,16 +199,23 @@ export class RepresentativesComponent implements OnInit {
       return;
     }
 
-    const rep = this.representativeService.getRepresentative(this.toRepresentativeID);
-    const ninjaRep = await this.ninja.getAccount(this.toRepresentativeID);
+    if (!this.isFastcoinRepresentative(this.toRepresentativeID)) {
+      this.representativeListMatch = '';
+      return;
+    }
+    const transportRep = this.toRepresentativeID.replace(/^fast_/, 'nano_');
+    const rep = this.representativeService.getRepresentative(transportRep);
 
     if (rep) {
       this.representativeListMatch = rep.name;
-    } else if (ninjaRep) {
-      this.representativeListMatch = ninjaRep.alias;
     } else {
       this.representativeListMatch = '';
     }
+  }
+
+  private isFastcoinRepresentative(value: string): boolean {
+    return typeof value === 'string' && value.startsWith('fast_')
+      && this.util.account.isValidAccount(value.replace(/^fast_/, 'nano_'));
   }
 
   async loadRecommendedReps() {
@@ -300,11 +294,12 @@ export class RepresentativesComponent implements OnInit {
 
     this.changingRepresentatives = true;
 
-    const valid = this.util.account.isValidAccount(newRep);
+    const valid = this.isFastcoinRepresentative(newRep);
     if (!valid) {
       this.changingRepresentatives = false;
-      return this.notifications.sendWarning(`Representative is not a valid account`);
+      return this.notifications.sendWarning(`Enter a valid FAST representative address`);
     }
+    const nodeRepresentative = newRep.replace(/^fast_/, 'nano_');
 
     const allAccounts = accounts.find(a => a.id === 'All Current Accounts');
     const accountsToChange = allAccounts ? this.walletService.wallet.accounts : accounts;
@@ -316,7 +311,7 @@ export class RepresentativesComponent implements OnInit {
         return false; // Cant find info, update the account
       }
 
-      if (accountInfo.representative.toLowerCase() === newRep.toLowerCase()) {
+      if (accountInfo.representative.toLowerCase() === nodeRepresentative.toLowerCase()) {
         return false; // This account already has this representative, reject it
       }
 
@@ -336,7 +331,7 @@ export class RepresentativesComponent implements OnInit {
       }
 
       try {
-        const changed = await this.nanoBlock.generateChange(walletAccount, newRep, this.walletService.isLedgerWallet());
+        const changed = await this.nanoBlock.generateChange(walletAccount, nodeRepresentative, this.walletService.isLedgerWallet());
         if (!changed) {
           this.notifications.sendError(`Error changing representative for ${account.id}, please try again`);
         }

@@ -1,8 +1,8 @@
 {
-  "name": "nault",
+  "name": "fastcoin-wallet",
   "version": "1.18.3",
   "license": "MIT",
-  "description": "Wallet for interacting with nano",
+  "description": "Fastcoin wallet for an independent Nano-style network",
   "author": "The Nano Community / Andrew Steele",
   "main": "desktop-app/dist/desktop-app.js",
   "scripts": {
@@ -118,7 +118,7 @@
   "build": {
     "appId": "cc.nault",
     "buildVersion": "1.0.0",
-    "productName": "Nault",
+    "productName": "Fastcoin",
     "copyright": "Copyright © 2020 The Nano Community / Andrew Steele",
     "directories": {
       "output": "desktop-app/build",

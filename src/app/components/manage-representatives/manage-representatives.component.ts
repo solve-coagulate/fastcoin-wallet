@@ -84,13 +84,14 @@ export class ManageRepresentativesComponent implements OnInit, AfterViewInit {
     }
 
     // Make sure the address is valid
-    const valid = this.util.account.isValidAccount(this.newRepAccount);
+    const valid = this.newRepAccount.startsWith('fast_')
+      && this.util.account.isValidAccount(this.newRepAccount.replace(/^fast_/, 'nano_'));
     if (!valid) {
-      return this.notificationService.sendWarning(`Account ID is not a valid account`);
+      return this.notificationService.sendWarning(`Enter a valid FAST representative address`);
     }
 
     try {
-      await this.repService.saveRepresentative(this.newRepAccount, this.newRepName, this.newRepTrusted, this.newRepWarn);
+      await this.repService.saveRepresentative(this.newRepAccount.replace(/^fast_/, 'nano_'), this.newRepName, this.newRepTrusted, this.newRepWarn);
       this.notificationService.sendSuccess(`Representative entry saved successfully!`);
 
       this.cancelNewRep();

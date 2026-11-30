@@ -17,7 +17,7 @@ export class DeeplinkService {
   ) { }
 
   navigate(deeplink: string): boolean {
-    const nano_scheme = /^(nano|nanorep|nanoseed|nanokey|nanosign|nanoprocess|https):.+$/g;
+    const fastcoin_scheme = /^(fast|fastcoin|nanorep|nanoseed|nanokey|nanosign|nanoprocess|https):.+$/;
 
     if (this.util.account.isValidAccount(deeplink)) {
       // Got address, routing to send...
@@ -27,8 +27,8 @@ export class DeeplinkService {
       // Seed
       this.handleSeed(deeplink);
 
-    } else if (nano_scheme.test(deeplink)) {
-      // This is a valid Nano scheme URI
+    } else if (fastcoin_scheme.test(deeplink)) {
+      // This is a valid Fastcoin or supported wallet-action URI
       const url = new URL(deeplink);
 
       // check if deeplink contains a full URL path
@@ -40,11 +40,11 @@ export class DeeplinkService {
           // address book import
           this.router.navigate(['import-address-book'], { queryParams: {hostname: url.hostname}, fragment: url.hash.slice(1)});
         }
-      } else if (url.protocol === 'nano:' && this.util.account.isValidAccount(url.pathname)) {
+      } else if (['fast:', 'fastcoin:'].includes(url.protocol) && this.util.account.isValidAccount(url.pathname)) {
         // Got address, routing to send...
         const amount = url.searchParams.get('amount');
         this.router.navigate(['send'], { queryParams: {
-          to: url.pathname,
+          to: url.pathname.replace(/^nano_/, 'fast_'),
           amount: amount ? this.util.nano.rawToMnano(amount) : null
         }});
 

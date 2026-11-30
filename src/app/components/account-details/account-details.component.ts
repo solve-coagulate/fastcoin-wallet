@@ -1,4 +1,4 @@
-import {Component, OnDestroy, OnInit} from '@angular/core';
+import {Component, OnDestroy, OnInit, ViewChild} from '@angular/core';
 import {ActivatedRoute, ChildActivationEnd, Router, NavigationEnd} from '@angular/router';
 import {formatDate} from '@angular/common';
 import {AddressBookService} from '../../services/address-book.service';
@@ -17,6 +17,8 @@ import * as nanocurrency from 'nanocurrency';
 import {NinjaService} from '../../services/ninja.service';
 import { QrModalService } from '../../services/qr-modal.service';
 import { TranslocoService } from '@ngneat/transloco';
+import { BitcoinReceiveService } from '../../services/bitcoin-receive.service';
+import { FastcoinWalletComponent } from '../fastcoin-wallet/fastcoin-wallet.component';
 
 @Component({
   selector: 'app-account-details',
@@ -24,11 +26,14 @@ import { TranslocoService } from '@ngneat/transloco';
   styleUrls: ['./account-details.component.css']
 })
 export class AccountDetailsComponent implements OnInit, OnDestroy {
+  @ViewChild(FastcoinWalletComponent) fastcoinWallet: FastcoinWalletComponent;
   nano = 1000000000000000000000000;
   zeroHash = '0000000000000000000000000000000000000000000000000000000000000000';
 
   accountHistory: any[] = [];
   pendingBlocks = [];
+  get fastcoinDeposits(): any[] { return this.bitcoinReceives.deposits(this.accountID); }
+  claimedBitcoinTxids: string[] = [];
   pageSize = 25;
   maxPageSize = 200;
 
@@ -38,9 +43,11 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
   addressBookEntry: any = null;
   account: any = {};
+  accountLoadError = '';
   accountID = '';
 
   walletAccount = null;
+  fastcoinWalletAccount: any = null;
 
   timeoutIdAllowingManualRefresh: any = null;
   timeoutIdAllowingInstantAutoRefresh: any = null;
@@ -67,6 +74,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
   routerSub = null;
   priceSub = null;
+  walletRefreshSub = null;
 
   initialLoadDone = false;
   manualRefreshAllowed = true;
@@ -81,9 +89,9 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   showAddressBook = false;
   addressBookMatch = '';
   amounts = [
-    { name: 'XNO', shortName: 'XNO', value: 'mnano' },
-    { name: 'knano', shortName: 'knano', value: 'knano' },
-    { name: 'nano', shortName: 'nano', value: 'nano' },
+    { name: 'FAST', shortName: 'FAST', value: 'mnano' },
+    { name: 'milliFAST', shortName: 'milliFAST', value: 'knano' },
+    { name: 'microFAST', shortName: 'microFAST', value: 'nano' },
   ];
   selectedAmount = this.amounts[0];
 
@@ -104,7 +112,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   blockHash = null;
   blockHashReceive = null;
   remoteVisible = false;
-  blockTypes: string[] = ['Send Nano', 'Change Representative'];
+  blockTypes: string[] = ['Send FAST', 'Change Representative'];
   blockTypeSelected: string = this.blockTypes[0];
   representativeList = [];
   representativesOverview = [];
@@ -124,7 +132,8 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     private nanoBlock: NanoBlockService,
     private qrModalService: QrModalService,
     private ninja: NinjaService,
-    private translocoService: TranslocoService) {
+    private translocoService: TranslocoService,
+    public bitcoinReceives: BitcoinReceiveService) {
       // to detect when the account changes if the view is already active
       route.events.subscribe((val) => {
         if (val instanceof NavigationEnd) {
@@ -152,6 +161,13 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.priceSub = this.price.lastPrice$.subscribe(event => {
       this.account.balanceFiat = this.util.nano.rawToMnano(this.account.balance || 0).times(this.price.price.lastPrice).toNumber();
       this.account.pendingFiat = this.util.nano.rawToMnano(this.account.pending || 0).times(this.price.price.lastPrice).toNumber();
+    });
+
+    // A confirmation refreshes wallet balances through the existing websocket
+    // flow. Refresh the open account history too, so its confirmed state does
+    // not remain stale until the user reloads the page.
+    this.walletRefreshSub = this.wallet.wallet.refresh$.subscribe(refreshed => {
+      if (refreshed && this.initialLoadDone) this.loadAccountDetailsThrottled({});
     });
 
     this.wallet.wallet.pendingBlocksUpdate$.subscribe(async receivableBlockUpdate => {
@@ -185,27 +201,17 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     });
   }
 
+  get fastcoinWalletAccountView(): any {
+    return this.wallet.getWalletAccount(this.accountID) || this.fastcoinWalletAccount;
+  }
+
   async populateRepresentativeList() {
     // add trusted/regular local reps to the list
     const localReps = this.repService.getSortedRepresentatives();
-    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)) );
-
-    if (this.settings.settings.serverAPI) {
-      const verifiedReps = await this.ninja.recommendedRandomized();
-
-      // add random recommended reps to the list
-      for (const representative of verifiedReps) {
-        const temprep = {
-          id: representative.account,
-          name: representative.alias
-        };
-
-        this.representativeList.push(temprep);
-      }
-    }
+    this.representativeList.push( ...localReps.filter(rep => (!rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
 
     // add untrusted local reps to the list
-    this.representativeList.push( ...localReps.filter(rep => (rep.warn)) );
+    this.representativeList.push( ...localReps.filter(rep => (rep.warn)).map(rep => ({ ...rep, id: rep.id.replace(/^nano_/, 'fast_') })) );
   }
 
   clearAccountVars() {
@@ -277,6 +283,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     if (!this.manualRefreshAllowed) return;
 
     this.loadAccountDetails();
+    if (this.fastcoinWallet) this.fastcoinWallet.refresh();
   }
 
   isReceivableBlockUpdateRelevant(receivableBlockUpdate) {
@@ -451,17 +458,36 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.pendingBlocks = [];
 
     this.clearAccountVars();
+    this.accountLoadError = '';
     this.loadingAccountDetails = true;
 
-    const accountID = this.router.snapshot.params.account;
+    // Fastcoin addresses use a distinct UI prefix while retaining Nano-compatible
+    // address payloads on the wire. Nault stores account identifiers internally
+    // with the transport prefix; map a pasted fast_ deep link to that key.
+    const accountID = (this.router.snapshot.params.account || '').replace(/^fast_/, 'nano_');
     this.accountID = accountID;
-    this.generateReceiveQR(accountID);
+    this.claimedBitcoinTxids = [];
+    this.generateReceiveQR(accountID.replace(/^nano_/, 'fast_'));
 
     this.addressBookEntry = this.addressBook.getAccountName(accountID);
     this.addressBookModel = this.addressBookEntry || '';
     this.walletAccount = this.wallet.getWalletAccount(accountID);
+    this.fastcoinWalletAccount = this.walletAccount || { id: accountID, index: null };
 
-    this.account = await this.api.accountInfo(accountID);
+    try {
+      this.account = await this.api.accountInfo(accountID);
+    } catch (err) {
+      if (accountID !== this.accountID) { this.onAccountDetailsLoadDone(); return; }
+      this.account = {};
+      this.accountLoadError = err && err.message ? `Unable to read this FAST account: ${err.message}` : 'Unable to read this FAST account. Check the Fastcoin node and retry.';
+      this.loadingAccountDetails = false;
+      this.loadingIncomingTxList = false;
+      this.loadingTxList = false;
+      this.onAccountDetailsLoadDone();
+      return;
+    }
+
+    this.accountLoadError = '';
 
     if (accountID !== this.accountID) {
       // Navigated to a different account while account info was loading
@@ -470,7 +496,10 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     }
 
     if (!this.account) {
+      this.accountLoadError = 'Unable to read this FAST account. The node returned no account data.';
       this.loadingAccountDetails = false;
+      this.loadingIncomingTxList = false;
+      this.loadingTxList = false;
       this.onAccountDetailsLoadDone();
       return;
     }
@@ -486,11 +515,20 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       this.pendingBlocks = [];
       this.loadingIncomingTxList = true;
 
-      if (this.settings.settings.minimumReceive) {
-        const minAmount = this.util.nano.mnanoToRaw(this.settings.settings.minimumReceive);
-        pending = await this.api.pendingLimitSorted(accountID, 50, minAmount.toString(10));
-      } else {
-        pending = await this.api.pendingSorted(accountID, 50);
+      try {
+        if (this.settings.settings.minimumReceive) {
+          const minAmount = this.util.nano.mnanoToRaw(this.settings.settings.minimumReceive);
+          pending = await this.api.pendingLimitSorted(accountID, 50, minAmount.toString(10));
+        } else {
+          pending = await this.api.pendingSorted(accountID, 50);
+        }
+      } catch (err) {
+        if (accountID !== this.accountID) { this.onAccountDetailsLoadDone(); return; }
+        this.accountLoadError = err && err.message ? `Unable to load pending FAST transfers: ${err.message}` : 'Unable to load pending FAST transfers. Retry to continue.';
+        this.loadingIncomingTxList = false;
+        this.loadingAccountDetails = false;
+        this.onAccountDetailsLoadDone();
+        return;
       }
 
       if (accountID !== this.accountID) {
@@ -556,7 +594,12 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.account.balanceFiat = this.util.nano.rawToMnano(this.account.balance || 0).times(this.price.price.lastPrice).toNumber();
     this.account.pendingFiat = this.util.nano.rawToMnano(this.account.pending || 0).times(this.price.price.lastPrice).toNumber();
 
-    await this.getAccountHistory(accountID);
+    try {
+      await this.getAccountHistory(accountID);
+    } catch (err) {
+      this.accountLoadError = err && err.message ? `Unable to load FAST history: ${err.message}` : 'Unable to load FAST history. Retry to continue.';
+      this.loadingTxList = false;
+    }
 
     if (accountID !== this.accountID) {
       // Navigated to a different account while account history was loading
@@ -587,10 +630,14 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     if (this.priceSub) {
       this.priceSub.unsubscribe();
     }
+    if (this.walletRefreshSub) {
+      this.walletRefreshSub.unsubscribe();
+    }
   }
 
   async generateReceiveQR(accountID) {
-    const qrCode = await QRCode.toDataURL(`${accountID}`, { errorCorrectionLevel: 'M', scale: 16 });
+    const fastURI = `fast:${String(accountID).replace(/^nano_/, 'fast_')}`;
+    const qrCode = await QRCode.toDataURL(fastURI, { errorCorrectionLevel: 'M', scale: 16 });
     this.qrCodeImage = qrCode;
   }
 
@@ -641,7 +688,8 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
         if (h.type === 'state') {
           if (h.subtype === 'open' || h.subtype === 'receive') {
-            // Look up block info to get sender account
+            // Look up the receive block's source account. For Fastcoin claims
+            // this is "0" because the link is an external Bitcoin txid.
             additionalBlocksInfo.push({ hash: h.hash, link: h.link });
 
             // Remove a receivable block if this is a receive for it
@@ -687,7 +735,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       this.accountHistory = this.accountHistory.filter(h => h.type !== 'change' && h.subtype !== 'epoch');
 
       if (additionalBlocksInfo.length) {
-        const blocksInfo = await this.api.blocksInfo(additionalBlocksInfo.map(b => b.link));
+        const blocksInfo = await this.api.blocksInfo(additionalBlocksInfo.map(b => b.hash));
 
         if (accountID !== this.accountID) {
           // Navigated to a different account while block info was loading
@@ -697,23 +745,40 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
         for (const block in blocksInfo.blocks) {
           if (!blocksInfo.blocks.hasOwnProperty(block)) continue;
 
-          const matchingBlock = additionalBlocksInfo.find(a => a.link === block);
+          const matchingBlock = additionalBlocksInfo.find(a => a.hash === block);
           if (!matchingBlock) continue;
           const accountHistoryBlock = this.accountHistory.find(h => h.hash === matchingBlock.hash);
           if (!accountHistoryBlock) continue;
 
           const blockData = blocksInfo.blocks[block];
 
-          accountHistoryBlock.link_as_account = blockData.block_account;
+          // An unresolved source account means this receive is backed by an
+          // external Bitcoin transaction. Its link is the Bitcoin txid.
+          if (blockData.source_account === '0'
+            && /^[0-9a-fA-F]{64}$/.test(accountHistoryBlock.link)) {
+            accountHistoryBlock.isBitcoinClaim = true;
+            accountHistoryBlock.bitcoinTxid = accountHistoryBlock.link.toLowerCase();
+            continue;
+          }
+
+          accountHistoryBlock.link_as_account = blockData.source_account;
           accountHistoryBlock.addressBookName = (
-              this.addressBook.getAccountName(blockData.block_account)
-            || this.getAccountLabel(blockData.block_account, null)
+              this.addressBook.getAccountName(blockData.source_account)
+            || this.getAccountLabel(blockData.source_account, null)
           );
         }
       }
 
+      this.claimedBitcoinTxids = this.accountHistory
+        .filter(h => h.isBitcoinClaim && /^[0-9a-fA-F]{64}$/.test(String(h.bitcoinTxid || '')))
+        .map(h => String(h.bitcoinTxid).toLowerCase());
+      for (const txid of this.claimedBitcoinTxids) {
+        this.wallet.markBitcoinDepositClaimed(accountID, txid);
+      }
+
     } else {
       this.accountHistory = [];
+      this.claimedBitcoinTxids = [];
     }
 
     this.loadingTxList = false;
@@ -805,16 +870,23 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const rep = this.repService.getRepresentative(this.representativeModel);
-    const ninjaRep = await this.ninja.getAccount(this.representativeModel);
+    if (!this.isFastcoinRepresentative(this.representativeModel)) {
+      this.representativeListMatch = '';
+      return;
+    }
+    const transportRep = this.representativeModel.replace(/^fast_/, 'nano_');
+    const rep = this.repService.getRepresentative(transportRep);
 
     if (rep) {
       this.representativeListMatch = rep.name;
-    } else if (ninjaRep) {
-      this.representativeListMatch = ninjaRep.alias;
     } else {
       this.representativeListMatch = '';
     }
+  }
+
+  private isFastcoinRepresentative(value: string): boolean {
+    return typeof value === 'string' && value.startsWith('fast_')
+      && this.util.account.isValidAccount(value.replace(/^fast_/, 'nano_'));
   }
 
   copied() {
@@ -844,6 +916,11 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.amountFiat = fiatAmount;
   }
 
+  onAmountInput() {
+    this.amountRaw = new BigNumber(0);
+    this.syncFiatPrice();
+  }
+
   // An update to the fiat amount, sync the nano value based on currently selected denomination
   syncNanoPrice() {
     if (!this.amountFiat) {
@@ -851,11 +928,12 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       return;
     }
     if (!this.util.string.isNumeric(this.amountFiat)) return;
+    this.amountRaw = new BigNumber(0);
     const rawAmount = this.util.nano.mnanoToRaw(new BigNumber(this.amountFiat).div(this.price.price.lastPrice));
     const nanoVal = this.util.nano.rawToNano(rawAmount).floor();
     const nanoAmount = this.getAmountValueFromBase(this.util.nano.nanoToRaw(nanoVal));
 
-    this.amount = nanoAmount.toNumber();
+    this.amount = nanoAmount.toFixed();
   }
 
   searchAddressBook() {
@@ -920,7 +998,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.amountRaw = this.account.balance ? new BigNumber(this.account.balance).mod(this.nano) : new BigNumber(0);
     const nanoVal = this.util.nano.rawToNano(this.account.balance).floor();
     const maxAmount = this.getAmountValueFromBase(this.util.nano.nanoToRaw(nanoVal));
-    this.amount = maxAmount.toNumber();
+    this.amount = maxAmount.toFixed();
     this.syncFiatPrice();
   }
 
@@ -986,7 +1064,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       receivableBlock.received = true;
       this.mobileTransactionMenuModal.hide();
       this.notifications.removeNotification('success-receive');
-      this.notifications.sendSuccess(`Successfully received nano!`, { identifier: 'success-receive' });
+      this.notifications.sendSuccess(`Successfully received FAST!`, { identifier: 'success-receive' });
       // clear the list of pending blocks. Updated again with reloadBalances()
       this.wallet.clearPendingBlocks();
     } else {
@@ -1008,7 +1086,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const isValid = this.util.account.isValidAccount(this.toAccountID);
     if (!isValid) return this.notifications.sendWarning(`To account address is not valid`);
     if (!this.accountID || !this.toAccountID) return this.notifications.sendWarning(`From and to account are required`);
-    if (!this.validateAmount()) return this.notifications.sendWarning(`Invalid XNO Amount`);
+    if (!this.validateAmount()) return this.notifications.sendWarning(`Invalid FAST amount`);
 
     this.qrCodeImageBlock = null;
 
@@ -1028,19 +1106,18 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const nanoAmount = this.rawAmount.div(this.nano);
 
     if (this.amount < 0 || rawAmount.lessThan(0)) return this.notifications.sendWarning(`Amount is invalid`);
-    if (from.balanceBN.minus(rawAmount).lessThan(0)) return this.notifications.sendError(`From account does not have enough XNO`);
+    if (from.balanceBN.minus(this.rawAmount).lessThan(0)) return this.notifications.sendError(`From account does not have enough FAST`);
 
     // Determine a proper raw amount to show in the UI, if a decimal was entered
     this.amountRaw = this.rawAmount.mod(this.nano);
 
     // Determine fiat value of the amount
-    this.amountFiat = this.util.nano.rawToMnano(rawAmount).times(this.price.price.lastPrice).toNumber();
+    this.amountFiat = this.util.nano.rawToMnano(this.rawAmount).times(this.price.price.lastPrice).toNumber();
 
     const remaining = new BigNumber(from.balance).minus(this.rawAmount);
     const remainingDecimal = remaining.toString(10);
 
-    const defaultRepresentative = this.settings.settings.defaultRepresentative || this.nanoBlock.getRandomRepresentative();
-    const representative = from.representative || defaultRepresentative;
+    const representative = from.representative || this.nanoBlock.getInitialRepresentative();
     const blockData = {
       account: this.accountID.replace('xrb_', 'nano_').toLowerCase(),
       previous: from.frontier,
@@ -1091,8 +1168,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const openEquiv = !toAcct || !toAcct.frontier; // if open block
 
     const previousBlock = toAcct.frontier || this.zeroHash; // set to zeroes if open block
-    const defaultRepresentative = this.settings.settings.defaultRepresentative || this.nanoBlock.getRandomRepresentative();
-    const representative = toAcct.representative || defaultRepresentative;
+    const representative = toAcct.representative || this.nanoBlock.getInitialRepresentative();
 
     const srcBlockInfo = await this.api.blocksInfo([pendingHash]);
     const srcAmount = new BigNumber(srcBlockInfo.blocks[pendingHash].amount);
@@ -1153,7 +1229,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   }
 
   async generateChange() {
-    if (!this.util.account.isValidAccount(this.representativeModel)) return this.notifications.sendError(`Not a valid representative account`);
+    if (!this.isFastcoinRepresentative(this.representativeModel)) return this.notifications.sendError(`Enter a valid FAST representative address`);
     this.qrCodeImageBlock = null;
     this.blockHash = null;
     this.qrString = null;
@@ -1167,7 +1243,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const blockData = {
       account: this.accountID.replace('xrb_', 'nano_').toLowerCase(),
       previous: account.frontier,
-      representative: this.representativeModel,
+      representative: this.representativeModel.replace(/^fast_/, 'nano_'),
       balance: balanceDecimal,
       link: this.zeroHash,
     };

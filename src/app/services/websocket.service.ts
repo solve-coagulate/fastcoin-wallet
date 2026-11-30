@@ -20,6 +20,7 @@ export class WebsocketService {
   subscribedAccounts = [];
 
   newTransactions$ = new BehaviorSubject(null);
+  connected$ = new BehaviorSubject(false);
 
   constructor(private appSettings: AppSettingsService) { }
 
@@ -54,6 +55,7 @@ export class WebsocketService {
 
     ws.onopen = event => {
       this.socket.connected = true;
+      this.connected$.next(true);
       this.queuedCommands.forEach(queueevent => ws.send(JSON.stringify(queueevent)));
 
       // Resubscribe to accounts?
@@ -71,6 +73,7 @@ export class WebsocketService {
     };
     ws.onclose = event => {
       this.socket.connected = false;
+      this.connected$.next(false);
       console.log(`Socket close`, event);
 
       // Start attempting to recconect
@@ -154,5 +157,4 @@ export class WebsocketService {
       this.socket.ws.send(JSON.stringify(event));
     }
   }
-
 }

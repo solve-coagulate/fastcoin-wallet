@@ -1,4 +1,5 @@
 import { Pipe, PipeTransform } from '@angular/core';
+import BigNumber from 'bignumber.js';
 
 @Pipe({
   name: 'rai'
@@ -17,16 +18,9 @@ export class RaiPipe implements PipeTransform {
 
     switch (denomination.toLowerCase()) {
       default:
-      case 'xrb': return `${(value / this.mrai).toFixed(6)}${!hideText ? ' XNO' : ''}`;
+      case 'xrb': return `${(value / this.mrai).toFixed(6)}${!hideText ? ' FAST' : ''}`;
       case 'mnano':
-        const hasRawValue = (value / this.rai) % 1;
-        if (hasRawValue) {
-          // New more precise toFixed function, but bugs on huge raw numbers
-          const newVal = value / this.mrai < 0.000001 ? 0 : value / this.mrai;
-          return `${this.toFixed(newVal, this.precision)}${!hideText ? ' XNO' : ''}`;
-        } else {
-          return `${(value / this.mrai).toFixed(6)}${!hideText ? ' XNO' : ''}`;
-        }
+        return `${this.formatFast(value)}${!hideText ? ' FAST' : ''}`;
       case 'knano': return `${(value / this.krai).toFixed(3)}${!hideText ? ' knano' : ''}`;
       case 'nano': return `${(value / this.rai).toFixed(0)}${!hideText ? ' nano' : ''}`;
       case 'raw': return `${value}${!hideText ? ' raw' : ''}`;
@@ -44,6 +38,16 @@ export class RaiPipe implements PipeTransform {
           return `${value}${!hideText ? ' raw' : ''}`;
         }
     }
+  }
+
+  private formatFast(value: any): string {
+    const raw = new BigNumber(value || 0);
+    if (!raw.isFinite()) return '0';
+
+    const absoluteRaw = raw.absoluteValue();
+    const whole = absoluteRaw.dividedToIntegerBy('1e30').toFixed(0);
+    const fraction = absoluteRaw.mod('1e30').toFixed(0).padStart(30, '0').replace(/0+$/, '');
+    return `${raw.isNegative() ? '-' : ''}${whole}${fraction ? '.' + fraction : ''}`;
   }
 
   toFixed(num, fixed) {

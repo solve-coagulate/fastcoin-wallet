@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import {ApiService} from './api.service';
 import {UtilService} from './util.service';
 import { NinjaService } from './ninja.service';
+import {AppSettingsService} from './app-settings.service';
 
 export interface RepresentativeStatus {
   online: boolean;
@@ -75,7 +76,8 @@ export class RepresentativeService {
     private wallet: WalletService,
     private api: ApiService,
     private util: UtilService,
-    private ninja: NinjaService
+    private ninja: NinjaService,
+    private appSettings: AppSettingsService
   ) {
     this.representatives = this.defaultRepresentatives;
   }
@@ -123,6 +125,7 @@ export class RepresentativeService {
     const representatives = await this.getRepresentativesDetails(uniqueReps);
     const onlineReps = await this.getOnlineRepresentatives();
     const quorum = await this.api.confirmationQuorum();
+    const fastcoinNetwork = this.appSettings.settings.serverName === 'fastcoin';
 
     const online_stake_total = quorum ? this.util.nano.rawToMnano(quorum.online_stake_total) : null;
     this.onlineStakeTotal = online_stake_total ? new BigNumber(online_stake_total) : null;
@@ -133,10 +136,13 @@ export class RepresentativeService {
     for (const representative of representatives) {
       const repOnline = onlineReps.indexOf(representative.account) !== -1;
       const knownRep = this.getRepresentative(representative.account);
-      const knownRepNinja = await this.ninja.getAccount(representative.account);
+      // Fastcoin representatives do not appear in Nano's public rep directory.
+      // Their live status comes from the selected Fastcoin node's own RPC view.
+      const knownRepNinja = fastcoinNetwork ? null : await this.ninja.getAccount(representative.account);
 
       const nanoWeight = this.util.nano.rawToMnano(representative.weight || 0);
-      const percent = this.onlineStakeTotal ? nanoWeight.div(this.onlineStakeTotal).times(100) : new BigNumber(0);
+      const percent = this.onlineStakeTotal && this.onlineStakeTotal.gt(0)
+        ? nanoWeight.div(this.onlineStakeTotal).times(100) : new BigNumber(0);
 
       const repStatus: RepresentativeStatus = {
         online: repOnline,
@@ -198,6 +204,10 @@ export class RepresentativeService {
       } else if (knownRepNinja) {
         status = status === 'none' ? 'ok' : status;
         label = knownRepNinja.alias;
+      } else if (fastcoinNetwork) {
+        const fastAddress = representative.account.replace(/^nano_/, 'fast_');
+        label = `${fastAddress.slice(0, 13)}…${fastAddress.slice(-8)}`;
+        status = repOnline ? 'online' : 'not_observed';
       }
 
       const uptimeIntervalDays = 7;
@@ -458,39 +468,6 @@ export class RepresentativeService {
 
   // Bad representatives hardcoded to be avoided. Not visible in the user rep list
   // eslint-disable-next-line @typescript-eslint/member-ordering
-  nfReps = [
-    {
-      id: 'nano_3arg3asgtigae3xckabaaewkx3bzsh7nwz7jkmjos79ihyaxwphhm6qgjps4',
-      name: 'Nano Foundation #1',
-    },
-    {
-      id: 'nano_1stofnrxuz3cai7ze75o174bpm7scwj9jn3nxsn8ntzg784jf1gzn1jjdkou',
-      name: 'Nano Foundation #2',
-    },
-    {
-      id: 'nano_1q3hqecaw15cjt7thbtxu3pbzr1eihtzzpzxguoc37bj1wc5ffoh7w74gi6p',
-      name: 'Nano Foundation #3',
-    },
-    {
-      id: 'nano_3dmtrrws3pocycmbqwawk6xs7446qxa36fcncush4s1pejk16ksbmakis78m',
-      name: 'Nano Foundation #4',
-    },
-    {
-      id: 'nano_3hd4ezdgsp15iemx7h81in7xz5tpxi43b6b41zn3qmwiuypankocw3awes5k',
-      name: 'Nano Foundation #5',
-    },
-    {
-      id: 'nano_1awsn43we17c1oshdru4azeqjz9wii41dy8npubm4rg11so7dx3jtqgoeahy',
-      name: 'Nano Foundation #6',
-    },
-    {
-      id: 'nano_1anrzcuwe64rwxzcco8dkhpyxpi8kd7zsjc1oeimpc3ppca4mrjtwnqposrs',
-      name: 'Nano Foundation #7',
-    },
-    {
-      id: 'nano_1hza3f7wiiqa7ig3jczyxj5yo86yegcmqk3criaz838j91sxcckpfhbhhra1',
-      name: 'Nano Foundation #8',
-    },
-  ];
+  nfReps = [];
 
 }

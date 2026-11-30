@@ -56,9 +56,9 @@ export class SendComponent implements OnInit {
   addressAliasMatch = '';
 
   amounts = [
-    { name: 'XNO', shortName: 'XNO', value: 'mnano' },
-    { name: 'knano', shortName: 'knano', value: 'knano' },
-    { name: 'nano', shortName: 'nano', value: 'nano' },
+    { name: 'FAST', shortName: 'FAST', value: 'mnano' },
+    { name: 'milliFAST', shortName: 'milliFAST', value: 'knano' },
+    { name: 'microFAST', shortName: 'microFAST', value: 'nano' },
   ];
   selectedAmount = this.amounts[0];
 
@@ -149,7 +149,7 @@ export class SendComponent implements OnInit {
       this.amount =
         this.util.nano.rawToMnano(
           amountAsRaw.minus(this.amountExtraRaw)
-        ).toNumber();
+        ).toFixed();
 
       this.syncFiatPrice();
     }
@@ -202,6 +202,11 @@ export class SendComponent implements OnInit {
     this.amountFiat = fiatAmount;
   }
 
+  onAmountInput() {
+    this.amountExtraRaw = new BigNumber(0);
+    this.syncFiatPrice();
+  }
+
   // An update to the fiat amount, sync the nano value based on currently selected denomination
   syncNanoPrice() {
     if (!this.amountFiat) {
@@ -209,11 +214,12 @@ export class SendComponent implements OnInit {
       return;
     }
     if (!this.util.string.isNumeric(this.amountFiat)) return;
+    this.amountExtraRaw = new BigNumber(0);
     const rawAmount = this.util.nano.mnanoToRaw(new BigNumber(this.amountFiat).div(this.price.price.lastPrice));
     const nanoVal = this.util.nano.rawToNano(rawAmount).floor();
     const nanoAmount = this.getAmountValueFromBase(this.util.nano.nanoToRaw(nanoVal));
 
-    this.amount = nanoAmount.toNumber();
+    this.amount = nanoAmount.toFixed();
   }
 
   onDestinationAddressInput() {
@@ -225,10 +231,10 @@ export class SendComponent implements OnInit {
 
     const destinationAddress = this.toAccountID || '';
 
-    const nanoURIScheme = /^nano:.+$/g;
-    const isNanoURI = nanoURIScheme.test(destinationAddress);
+    const fastURIScheme = /^(fast|fastcoin):.+$/;
+    const isFastURI = fastURIScheme.test(destinationAddress);
 
-    if (isNanoURI === true) {
+    if (isFastURI === true) {
       const url = new URL(destinationAddress);
 
       if (this.util.account.isValidAccount(url.pathname)) {
@@ -248,7 +254,7 @@ export class SendComponent implements OnInit {
         setTimeout(
           () => {
             this.updateQueries({
-              to: url.pathname,
+              to: url.pathname.replace(/^nano_/, 'fast_'),
               amount: amountAsXNO,
             });
           },
@@ -559,7 +565,7 @@ export class SendComponent implements OnInit {
       return this.notificationService.sendWarning(`From and to account are required`);
     }
     if (!this.validateAmount()) {
-      return this.notificationService.sendWarning(`Invalid XNO amount`);
+      return this.notificationService.sendWarning(`Invalid FAST amount`);
     }
 
     this.preparingTransaction = true;
@@ -587,15 +593,15 @@ export class SendComponent implements OnInit {
     if (this.amount < 0 || rawAmount.lessThan(0)) {
       return this.notificationService.sendWarning(`Amount is invalid`);
     }
-    if (from.balanceBN.minus(rawAmount).lessThan(0)) {
-      return this.notificationService.sendError(`From account does not have enough XNO`);
+    if (from.balanceBN.minus(this.rawAmount).lessThan(0)) {
+      return this.notificationService.sendError(`From account does not have enough FAST`);
     }
 
     // Determine a proper raw amount to show in the UI, if a decimal was entered
     this.amountExtraRaw = this.rawAmount.mod(this.nano);
 
     // Determine fiat value of the amount
-    this.amountFiat = this.util.nano.rawToMnano(rawAmount).times(this.price.price.lastPrice).toNumber();
+    this.amountFiat = this.util.nano.rawToMnano(this.rawAmount).times(this.price.price.lastPrice).toNumber();
 
     this.fromAddressBook = (
         this.addressBookService.getAccountName(this.fromAccountID)
@@ -671,7 +677,7 @@ export class SendComponent implements OnInit {
 
     const nanoVal = this.util.nano.rawToNano(walletAccount.balance).floor();
     const maxAmount = this.getAmountValueFromBase(this.util.nano.nanoToRaw(nanoVal));
-    this.amount = maxAmount.toNumber();
+    this.amount = maxAmount.toFixed();
     this.syncFiatPrice();
   }
 

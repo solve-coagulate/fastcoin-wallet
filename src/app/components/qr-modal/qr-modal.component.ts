@@ -20,7 +20,7 @@ export class QrModalComponent implements OnInit {
   @Input() type: QRType;
   availableDevices: MediaDeviceInfo[];
   currentDevice: MediaDeviceInfo = null;
-  nano_scheme = /^(xrb|nano|nanorep|nanoseed|nanokey):.+$/g;
+  fastcoin_scheme = /^(fast|fastcoin|nanorep|nanoseed|nanokey):.+$/;
 
   formatsEnabled: BarcodeFormat[] = [
     BarcodeFormat.CODE_128,
@@ -70,12 +70,12 @@ export class QrModalComponent implements OnInit {
     } else if (this.util.nano.isValidHash(resultString)) {
       type = 'hash';
       content = resultString;
-    } else if (this.nano_scheme.test(resultString)) {
-      // This is a valid Nano scheme URI
+    } else if (this.fastcoin_scheme.test(resultString)) {
+      // This is a valid Fastcoin or supported wallet-action URI
       const url = new URL(resultString);
       content = url.pathname;
 
-      if (['nano:', 'nanorep:', 'xrb:'].includes(url.protocol) && this.util.account.isValidAccount(url.pathname)) {
+      if (['fast:', 'fastcoin:'].includes(url.protocol) && this.util.account.isValidAccount(url.pathname)) {
         type = 'account';
       } else if (['nanoseed:', 'nanokey:'].includes(url.protocol) && this.util.nano.isValidHash(url.pathname)) {
         type = 'hash';

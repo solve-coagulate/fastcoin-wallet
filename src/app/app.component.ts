@@ -15,6 +15,7 @@ import { DesktopService, LedgerService } from './services';
 import { environment } from 'environments/environment';
 import { DeeplinkService } from './services/deeplink.service';
 import { TranslocoService } from '@ngneat/transloco';
+import { FastcoinNodeService } from './services/fastcoin-node.service';
 
 
 @Component({
@@ -41,7 +42,8 @@ export class AppComponent implements OnInit {
     private ledger: LedgerService,
     private renderer: Renderer2,
     private deeplinkService: DeeplinkService,
-    private translate: TranslocoService) {
+    private translate: TranslocoService,
+    private fastcoinNode: FastcoinNodeService) {
       router.events.subscribe(() => {
         this.closeNav();
       });
@@ -66,6 +68,8 @@ export class AppComponent implements OnInit {
   isConfigured = this.walletService.isConfigured;
   donationAccount = environment.donationAddress;
 
+  get fastcoinNodeHomeUrl(): string { return this.fastcoinNode.homeUrl; }
+
   @HostListener('window:resize', ['$event']) onResize (e) {
     this.onWindowResize(e.target);
   }
@@ -83,6 +87,48 @@ export class AppComponent implements OnInit {
     this.onWindowResize(window);
     this.settings.loadAppSettings();
 
+    // A Fastcoin node homepage passes its own live RPC origin when opening the
+    // wallet. Consume it before loading the wallet so clearing Nault data does
+    // not restore a stale hard-coded local endpoint.
+    const launchParams = new URLSearchParams(window.location.search);
+    const nodeLink = launchParams.get('fastcoin_api');
+    const nodeHomeLink = launchParams.get('fastcoin_home');
+    let nodeLinkApplied = false;
+    if (nodeHomeLink) {
+      try {
+        this.fastcoinNode.setHomeUrlFromNodeLink(nodeHomeLink);
+        launchParams.delete('fastcoin_home');
+      } catch (error) {
+        console.warn('Ignoring invalid Fastcoin node homepage link', error);
+      }
+    }
+    if (nodeLink) {
+      try {
+        this.fastcoinNode.useEndpointFromNodeLink(nodeLink);
+        nodeLinkApplied = true;
+        launchParams.delete('fastcoin_api');
+      } catch (error) {
+        console.warn('Ignoring invalid Fastcoin node link', error);
+      }
+    }
+    if (launchParams.has('ngsw-bypass')) launchParams.delete('ngsw-bypass');
+    if (launchParams.toString() !== new URLSearchParams(window.location.search).toString()) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.search = launchParams.toString();
+      window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+
+    if (this.settings.settings.serverName === 'fastcoin'
+        || (this.settings.settings.serverName === 'custom' && this.settings.settings.bitcoinElectrumAPI)) {
+      try {
+        await this.fastcoinNode.syncNodeProfile(nodeLinkApplied);
+      } catch (error) {
+        // Keep the wallet available while the API server is offline. Its normal
+        // node status UI will explain the connection failure.
+        console.warn('Unable to load Fastcoin settings from the selected node', error);
+      }
+    }
+
     this.updateAppTheme();
 
     // New for v19: Patch saved xrb_ prefixes to nano_
@@ -95,6 +141,7 @@ export class AppComponent implements OnInit {
     this.workPool.loadWorkCache();
 
     await this.walletService.loadStoredWallet();
+    setInterval(() => this.walletService.pollBitcoinDeposits(), 5000);
     // Subscribe to any transaction tracking
     for (const entry of this.addressBook.addressBook) {
       if (entry.trackTransactions) {
@@ -305,7 +352,7 @@ export class AppComponent implements OnInit {
     if (!searchData.length) return;
 
     const isValidNanoAccount = (
-        ( searchData.startsWith('xrb_') || searchData.startsWith('nano_') )
+        ( searchData.startsWith('xrb_') || searchData.startsWith('nano_') || searchData.startsWith('fast_') )
       && this.util.account.isValidAccount(searchData)
     );
 
@@ -324,7 +371,7 @@ export class AppComponent implements OnInit {
       return;
     }
 
-    this.notifications.sendWarning(`Invalid nano address or block hash! Please double check your input`);
+    this.notifications.sendWarning(`Invalid Fastcoin address or block hash! Please double check your input`);
   }
 
   updateIdleTime() {
@@ -341,7 +388,8 @@ export class AppComponent implements OnInit {
   }
 
   async updateFiatPrices() {
-    const displayCurrency = this.settings.getAppSetting(`displayCurrency`) || 'USD';
+    const displayCurrency = this.settings.getAppSetting(`displayCurrency`);
+    if (!displayCurrency) return;
     await this.price.getPrice(displayCurrency);
     this.walletService.reloadFiatBalances();
     setTimeout(() => this.updateFiatPrices(), this.fiatTimeout);

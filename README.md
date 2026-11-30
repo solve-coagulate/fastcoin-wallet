@@ -1,5 +1,26 @@
 # Nault
 
+## Fastcoin fork status
+
+This fork adapts the Nault browser wallet for Fastcoin accounts, Bitcoin
+deposit discovery, and signed claim submission. The dedicated
+`fastcoinProduction` build defaults to a local Fastcoin node at
+`http://[::1]:18076`, WebSocket at `ws://[::1]:18078`, and local Electrum
+verifier API at `http://127.0.0.1:8760`. Operators must run and configure those
+services themselves; this repository does not provide a hosted node.
+
+Bitcoin mainnet addresses are irreversible burns with no redemption path.
+Public Fastcoin peer bootstrap and live claim settlement are not yet validated.
+Do not treat this branch as a live deposit service.
+
+Build the mainnet-profile browser bundle with `npm ci` followed by
+`npx ng build --configuration fastcoinProduction`. It is a local integration
+build; the default endpoints are loopback addresses and will refer to the
+viewer’s own machine.
+
+This is an independent fork. The upstream Nault project and its documentation
+below describe the wallet baseline, not Fastcoin network operations.
+
 ![GitHub release (latest by date)](https://img.shields.io/github/v/release/nault/nault)
 [![GitHub All Releases](https://img.shields.io/github/downloads/nault/nault/total)](https://github.com/Nault/Nault/releases/latest)
 [![Discord](https://img.shields.io/badge/discord-join%20chat-orange.svg?logo=discord&color=7289DA)](https://discord.nanocenter.org)

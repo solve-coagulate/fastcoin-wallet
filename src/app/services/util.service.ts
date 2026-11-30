@@ -303,7 +303,8 @@ function getPublicAccountID(accountPublicKeyBytes, prefix = 'nano') {
 }
 
 function isValidAccount(account: string): boolean {
-  return nanocurrency.checkAddress(account);
+  const nanoAccount = typeof account === 'string' ? account.replace(/^fast_/, 'nano_') : account;
+  return nanocurrency.checkAddress(nanoAccount);
 }
 
 // Check if a string is a numeric and larger than 0 but less than nano supply
@@ -327,6 +328,7 @@ function isValidAmount(val: string) {
 }
 
 function getAccountPublicKey(account) {
+  if (typeof account === 'string') account = account.replace(/^fast_/, 'nano_');
   if (!isValidAccount(account)) {
     throw new Error(`Invalid nano account`);
   }

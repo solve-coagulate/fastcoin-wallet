@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import {BehaviorSubject} from 'rxjs';
+import {BehaviorSubject, Subject} from 'rxjs';
 import {UtilService} from './util.service';
 import {ApiService} from './api.service';
 import {BigNumber} from 'bignumber.js';
@@ -13,6 +13,7 @@ import {AppSettingsService} from './app-settings.service';
 import {PriceService} from './price.service';
 import {LedgerService} from './ledger.service';
 import { NoPaddingZerosPipe } from 'app/pipes/no-padding-zeros.pipe';
+import { FastcoinNodeService } from './fastcoin-node.service';
 
 export type WalletType = 'seed' | 'ledger' | 'privateKey' | 'expandedKey';
 
@@ -30,6 +31,11 @@ export interface WalletAccount {
   pendingFiat: number;
   addressBookName: string|null;
   receivePow: boolean;
+  bitcoinPending?: BigNumber;
+  bitcoinDeposits?: any[];
+  bitcoinDepositError?: string;
+  bitcoinDepositsStale?: boolean;
+  bitcoinDepositScope?: string;
 }
 
 export interface Block {
@@ -56,6 +62,9 @@ export interface FullWallet {
   pendingRaw: BigNumber;
   balanceFiat: number;
   pendingFiat: number;
+  bitcoinPending?: BigNumber;
+  bitcoinDeposits?: any[];
+  bitcoinDepositError?: string;
   hasPending: boolean;
   updatingBalance: boolean;
   balanceInitialized: boolean;
@@ -95,6 +104,14 @@ export interface WalletApiAccount extends BaseApiAccount {
 export class WalletService {
   nano = 1000000000000000000000000;
   storeKey = `nanovault-wallet`;
+  readonly bitcoinDepositsUpdated$ = new Subject<{ account: string; candidates: any[]; loading: boolean; error: string }>();
+  private bitcoinViewPolling = false;
+  private bitcoinView = '';
+  private bitcoinLastPollScan = 0;
+  private bitcoinDepositScans = new Map<string, Promise<void>>();
+  private bitcoinDepositRescanRequested = new Set<string>();
+  private claimedBitcoinDepositTxids = new Map<string, Set<string>>();
+  private bitcoinDepositClaimVersions = new Map<string, number>();
 
   wallet: FullWallet = {
     type: 'seed',
@@ -106,6 +123,9 @@ export class WalletService {
     pendingRaw: new BigNumber(0),
     balanceFiat: 0,
     pendingFiat: 0,
+    bitcoinPending: new BigNumber(0),
+    bitcoinDeposits: [],
+    bitcoinDepositError: '',
     hasPending: false,
     updatingBalance: false,
     balanceInitialized: false,
@@ -138,7 +158,11 @@ export class WalletService {
     private nanoBlock: NanoBlockService,
     private ledgerService: LedgerService,
     private noZerosPipe: NoPaddingZerosPipe,
-    private notifications: NotificationService) {
+    private notifications: NotificationService,
+    private fastcoinNode: FastcoinNodeService) {
+    this.websocket.connected$.subscribe(connected => {
+      if (connected && this.wallet.accounts.length) this.refreshBitcoinDeposits();
+    });
     this.websocket.newTransactions$.subscribe(async (transaction) => {
       if (!transaction) return; // Not really a new transaction
       console.log('New Transaction', transaction);
@@ -214,17 +238,17 @@ export class WalletService {
           if (transaction.block.subtype === 'send') {
             // Incoming transaction
             if (this.addressBook.getTransactionTrackingById(addressLink)) {
-              this.notifications.sendInfo(`Tracked address ${accountHrefLink} can now receive ${trackedAmount} XNO`, { length: 10000 });
+              this.notifications.sendInfo(`Tracked address ${accountHrefLink} can now receive ${trackedAmount} FAST`, { length: 10000 });
               console.log(`Tracked incoming block to: ${address} - Ӿ${trackedAmount}`);
             }
             // Outgoing transaction
             if (this.addressBook.getTransactionTrackingById(address)) {
-              this.notifications.sendInfo(`Tracked address ${accountHref} sent ${trackedAmount} XNO`, { length: 10000 });
+              this.notifications.sendInfo(`Tracked address ${accountHref} sent ${trackedAmount} FAST`, { length: 10000 });
               console.log(`Tracked send block from: ${address} - Ӿ${trackedAmount}`);
             }
           } else if (transaction.block.subtype === 'receive' && this.addressBook.getTransactionTrackingById(address)) {
             // Receive transaction
-            this.notifications.sendInfo(`Tracked address ${accountHref} received incoming ${trackedAmount} XNO`, { length: 10000 });
+            this.notifications.sendInfo(`Tracked address ${accountHref} received incoming ${trackedAmount} FAST`, { length: 10000 });
             console.log(`Tracked receive block to: ${address} - Ӿ${trackedAmount}`);
           } else if (transaction.block.subtype === 'change' && this.addressBook.getTransactionTrackingById(address)) {
             // Change transaction
@@ -352,6 +376,7 @@ export class WalletService {
 
     if (walletJson.accounts && walletJson.accounts.length) {
       walletJson.accounts.forEach(account => this.loadWalletAccount(account.index, account.id));
+      this.refreshBitcoinDeposits();
     }
 
     this.wallet.selectedAccountId = walletJson.selectedAccountId || null;
@@ -390,6 +415,7 @@ export class WalletService {
 
     if (this.wallet.accounts.length) {
       this.websocket.subscribeAccounts(this.wallet.accounts.map(a => a.id));
+      this.refreshBitcoinDeposits();
     }
 
     return true;
@@ -466,6 +492,8 @@ export class WalletService {
       this.wallet.locked = false;
       this.wallet.locked$.next(false);
       this.wallet.password = password;
+      this.updateBitcoinPendingTotals();
+      this.refreshBitcoinDeposits();
 
       this.notifications.removeNotification('pending-locked'); // If there is a notification to unlock, remove it
 
@@ -558,6 +586,7 @@ export class WalletService {
 
     // Reload balances for all accounts
     this.reloadBalances();
+    this.refreshBitcoinDeposits();
   }
 
   createNewWallet(seed: string) {
@@ -589,7 +618,9 @@ export class WalletService {
     this.wallet.seedBytes = this.util.hex.toUint8(key);
 
     this.wallet.accounts.push(this.createSingleKeyAccount(expanded));
+    this.websocket.subscribeAccounts([this.wallet.accounts[0].id]);
     await this.reloadBalances();
+    this.refreshBitcoinDeposits([this.wallet.accounts[0].id]);
     this.saveWalletExport();
   }
 
@@ -622,6 +653,7 @@ export class WalletService {
   createKeyedAccount(index, accountBytes, accountKeyPair) {
     const accountName = this.util.account.getPublicAccountID(accountKeyPair.publicKey);
     const addressBookName = this.addressBook.getAccountName(accountName);
+    const bitcoinDeposits = this.cachedBitcoinDeposits(accountName);
 
     const newAccount: WalletAccount = {
       id: accountName,
@@ -637,6 +669,9 @@ export class WalletService {
       index: index,
       addressBookName,
       receivePow: false,
+      bitcoinDeposits,
+      bitcoinPending: this.bitcoinDepositTotal(bitcoinDeposits),
+      bitcoinDepositsStale: bitcoinDeposits.length > 0,
     };
 
     return newAccount;
@@ -679,6 +714,198 @@ export class WalletService {
     this.wallet.selectedAccount = null;
     this.wallet.selectedAccount$.next(null);
     this.wallet.pendingBlocks = [];
+    this.wallet.bitcoinPending = new BigNumber(0);
+    this.wallet.bitcoinDeposits = [];
+  }
+
+  /** Poll the independent Bitcoin service and refresh on a changed view or ledger catch-up. */
+  async pollBitcoinDeposits(): Promise<void> {
+    if (this.bitcoinViewPolling || !this.wallet.accounts.length || this.appSettings.settings.serverName === 'offline'
+        || !this.fastcoinNode.bitcoinElectrumEndpoint) return;
+    this.bitcoinViewPolling = true;
+    const scope = this.bitcoinDepositCacheKey('');
+    try {
+      const status = await this.fastcoinNode.bitcoinStatus();
+      if (scope !== this.bitcoinDepositCacheKey('')) return;
+      if (status.status !== 'synchronized') throw new Error('Bitcoin Electrum history is synchronizing');
+      const view = `${scope}:${status.revision}`;
+      if (view !== this.bitcoinView || Date.now() - this.bitcoinLastPollScan >= 60_000) {
+        this.bitcoinView = view;
+        this.bitcoinLastPollScan = Date.now();
+        await this.refreshBitcoinDeposits();
+      }
+    } catch (error) {
+      if (scope !== this.bitcoinDepositCacheKey('')) return;
+      this.bitcoinView = '';
+      const message = error.message || 'Bitcoin Electrum service is unavailable';
+      for (const account of this.wallet.accounts) {
+        if (account.bitcoinDepositError === message) continue;
+        account.bitcoinDepositError = message;
+        account.bitcoinDepositsStale = !!account.bitcoinDeposits?.length;
+        this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: account.bitcoinDeposits || [],
+          loading: false, error: message });
+      }
+      this.updateBitcoinPendingTotals();
+    } finally {
+      this.bitcoinViewPolling = false;
+    }
+  }
+
+  /** Refresh all watched Bitcoin deposit histories independently of the active route. */
+  async refreshBitcoinDeposits(accountIDs?: string[]): Promise<void> {
+    const accounts = this.wallet.accounts.filter(account => !accountIDs || accountIDs.includes(account.id));
+    for (let offset = 0; offset < accounts.length; offset += 4) {
+      await Promise.all(accounts.slice(offset, offset + 4).map(account => this.refreshBitcoinDepositAccountCoalesced(account)));
+    }
+    this.updateBitcoinPendingTotals();
+  }
+
+  private refreshBitcoinDepositAccountCoalesced(account: WalletAccount): Promise<void> {
+    const existing = this.bitcoinDepositScans.get(account.id);
+    if (existing) {
+      this.bitcoinDepositRescanRequested.add(account.id);
+      return existing;
+    }
+    let scan: Promise<void>;
+    scan = (async () => {
+      do {
+        this.bitcoinDepositRescanRequested.delete(account.id);
+        const cacheKey = this.bitcoinDepositCacheKey(account.id);
+        const claimVersion = this.bitcoinDepositClaimVersions.get(cacheKey) || 0;
+        const completed = await this.refreshBitcoinDepositAccount(account);
+        if (completed && claimVersion === (this.bitcoinDepositClaimVersions.get(cacheKey) || 0)) {
+          this.claimedBitcoinDepositTxids.delete(cacheKey);
+        }
+      } while (this.bitcoinDepositRescanRequested.delete(account.id));
+    })().finally(() => {
+      if (this.bitcoinDepositScans.get(account.id) === scan) this.bitcoinDepositScans.delete(account.id);
+      this.bitcoinDepositRescanRequested.delete(account.id);
+    });
+    this.bitcoinDepositScans.set(account.id, scan);
+    return scan;
+  }
+
+  private async refreshBitcoinDepositAccount(account: WalletAccount): Promise<boolean> {
+    const all = [];
+    const cacheKey = this.bitcoinDepositCacheKey(account.id);
+    if (account.bitcoinDepositScope !== cacheKey) {
+      account.bitcoinDepositScope = cacheKey;
+      account.bitcoinDeposits = this.cachedBitcoinDeposits(account.id);
+      account.bitcoinDepositsStale = account.bitcoinDeposits.length > 0;
+      account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
+      account.bitcoinDepositError = '';
+      this.updateBitcoinPendingTotals();
+    }
+    const claimed = this.claimedBitcoinDepositTxids.get(cacheKey) || new Set<string>();
+    const previous = (account.bitcoinDeposits || []).filter(candidate => !claimed.has(String(candidate.txid).toLowerCase()));
+    // A page can end partway through the matching outputs of one claim.
+    account.bitcoinDepositsStale = true;
+    this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: previous, loading: true, error: '' });
+    let cursor = { historyOffset: 0, historyOutputOffset: 0 };
+    const seenCursors = new Set<string>();
+    let revision: string;
+    try {
+      let pages = 0;
+      while (true) {
+        const cursorKey = `${cursor.historyOffset}:${cursor.historyOutputOffset}`;
+        if (seenCursors.has(cursorKey)) throw new Error('Bitcoin deposit history cursor repeated');
+        seenCursors.add(cursorKey);
+        if (++pages > 256) throw new Error('Reached the bounded Bitcoin history scan limit');
+        const result = await this.fastcoinNode.candidates(account.id, cursor);
+        if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
+        if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin Electrum view changed during discovery');
+        revision = result.revision;
+        all.push(...result.candidates
+          .filter(candidate => !claimed.has(String(candidate.txid).toLowerCase()))
+          .map(candidate => ({ ...candidate, account: account.id })));
+        if (all.length > 4096) throw new Error('Reached the bounded Bitcoin candidate limit');
+        if (!result.hasMore) break;
+        cursor = result.next;
+      }
+      const latestClaims = this.claimedBitcoinDepositTxids.get(cacheKey) || claimed;
+      account.bitcoinDeposits = all.filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
+      account.bitcoinDepositError = '';
+      account.bitcoinDepositsStale = false;
+      this.cacheBitcoinDeposits(account.id, account.bitcoinDeposits);
+      return true;
+    } catch (error) {
+      if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
+      if (!account.bitcoinDeposits) account.bitcoinDeposits = [];
+      if (!account.bitcoinPending) account.bitcoinPending = new BigNumber(0);
+      account.bitcoinDepositError = error && error.message ? error.message : 'Bitcoin deposit discovery is unavailable';
+      account.bitcoinDepositsStale = account.bitcoinDeposits.length > 0;
+      return false;
+    }
+    finally {
+      this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: account.bitcoinDeposits || [], loading: false, error: account.bitcoinDepositError || '' });
+    }
+  }
+
+  private updateBitcoinPendingTotals(): void {
+    this.wallet.bitcoinDeposits = this.wallet.accounts.reduce((all, account) => all.concat(account.bitcoinDeposits || []), []);
+    this.wallet.bitcoinPending = this.wallet.accounts.reduce((sum, account) => sum.plus(account.bitcoinPending || 0), new BigNumber(0));
+    this.wallet.bitcoinDepositError = this.wallet.accounts.find(account => account.bitcoinDepositError)?.bitcoinDepositError || '';
+  }
+
+  private bitcoinDepositCacheKey(accountID: string): string {
+    const config = this.fastcoinNode.config;
+    const scope = [config.bitcoinNetwork, config.networkId, this.fastcoinNode.endpoint,
+      this.fastcoinNode.bitcoinElectrumEndpoint, config.requiredConfirmations];
+    return `fastcoin-bitcoin-deposits:direct-key-v2:${JSON.stringify(scope)}:${accountID}`;
+  }
+
+  private cachedBitcoinDeposits(accountID: string): any[] {
+    try {
+      const value = JSON.parse(localStorage.getItem(this.bitcoinDepositCacheKey(accountID)) || '[]');
+      return Array.isArray(value) ? value.filter(candidate => candidate
+        && /^[0-9a-f]{64}$/i.test(String(candidate.txid))
+        && /^\d+$/.test(String(candidate.output_value_satoshis))
+        && Number.isSafeInteger(Number(candidate.vout))) : [];
+    } catch (_) { return []; }
+  }
+
+  private cacheBitcoinDeposits(accountID: string, candidates: any[]): void {
+    try { localStorage.setItem(this.bitcoinDepositCacheKey(accountID), JSON.stringify(candidates)); } catch (_) { /* Cache is optional. */ }
+  }
+
+  private clearCachedBitcoinDeposits(accountID: string): void {
+    try { localStorage.removeItem(this.bitcoinDepositCacheKey(accountID)); } catch (_) { /* Cache is optional. */ }
+  }
+
+  private bitcoinDepositTotal(candidates: any[]): BigNumber {
+    return (candidates || []).reduce((sum, candidate) => sum.plus(candidate.output_value_satoshis || 0), new BigNumber(0)).div(100000000);
+  }
+
+  /** Keep the wallet summary in step with deposits already shown by the account view. */
+  rememberBitcoinDeposits(accountID: string, candidates: any[]): void {
+    const account = this.getWalletAccount(accountID);
+    if (!account || !candidates) return;
+    account.bitcoinDeposits = candidates;
+    account.bitcoinPending = this.bitcoinDepositTotal(candidates);
+    this.cacheBitcoinDeposits(accountID, candidates);
+    this.updateBitcoinPendingTotals();
+  }
+
+  /** Remove a deposit accepted into the Fastcoin ledger and keep in-flight scans from restoring its pending row. */
+  markBitcoinDepositClaimed(accountID: string, txid: string): void {
+    const normalizedTxid = String(txid || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(normalizedTxid)) return;
+    const cacheKey = this.bitcoinDepositCacheKey(accountID);
+    let claimed = this.claimedBitcoinDepositTxids.get(cacheKey);
+    if (!claimed) {
+      claimed = new Set<string>();
+      this.claimedBitcoinDepositTxids.set(cacheKey, claimed);
+    }
+    claimed.add(normalizedTxid);
+    this.bitcoinDepositClaimVersions.set(cacheKey, (this.bitcoinDepositClaimVersions.get(cacheKey) || 0) + 1);
+    const account = this.getWalletAccount(accountID);
+    if (!account) return;
+    const candidates = (account.bitcoinDeposits || []).filter(candidate => String(candidate.txid).toLowerCase() !== normalizedTxid);
+    account.bitcoinDeposits = candidates;
+    account.bitcoinPending = this.bitcoinDepositTotal(candidates);
+    this.cacheBitcoinDeposits(accountID, candidates);
+    this.updateBitcoinPendingTotals();
   }
 
   isConfigured() {
@@ -904,6 +1131,7 @@ export class WalletService {
   async loadWalletAccount(accountIndex, accountID) {
     const index = accountIndex;
     const addressBookName = this.addressBook.getAccountName(accountID);
+    const bitcoinDeposits = this.cachedBitcoinDeposits(accountID);
 
     const newAccount: WalletAccount = {
       id: accountID,
@@ -919,11 +1147,13 @@ export class WalletService {
       index: index,
       addressBookName,
       receivePow: false,
+      bitcoinPending: this.bitcoinDepositTotal(bitcoinDeposits),
+      bitcoinDeposits,
+      bitcoinDepositsStale: bitcoinDeposits.length > 0,
     };
 
     this.wallet.accounts.push(newAccount);
-    this.websocket.subscribeAccounts([accountID]);
-
+    this.updateBitcoinPendingTotals();
     return newAccount;
   }
 
@@ -954,10 +1184,12 @@ export class WalletService {
     }
 
     this.wallet.accounts.push(newAccount);
-
-    if (reloadBalances) await this.reloadBalances();
-
+    this.updateBitcoinPendingTotals();
     this.websocket.subscribeAccounts([newAccount.id]);
+    if (reloadBalances) {
+      await this.reloadBalances();
+      this.refreshBitcoinDeposits([newAccount.id]);
+    }
 
     this.saveWalletExport();
 
@@ -972,8 +1204,10 @@ export class WalletService {
     if (walletAccountIndex === -1) throw new Error(`Account is not in wallet`);
 
     this.wallet.accounts.splice(walletAccountIndex, 1);
+    this.clearCachedBitcoinDeposits(accountID);
 
     this.websocket.unsubscribeAccounts([accountID]);
+    this.updateBitcoinPendingTotals();
 
     // Reload the balances, save new wallet state
     await this.reloadBalances();
@@ -1054,7 +1288,7 @@ export class WalletService {
 
       const receiveAmount = this.util.nano.rawToMnano(nextBlock.amount);
       this.notifications.removeNotification('success-receive');
-      this.notifications.sendSuccess(`Successfully received ${receiveAmount.isZero() ? '' : this.noZerosPipe.transform(receiveAmount.toFixed(6)) } XNO!`, { identifier: 'success-receive' });
+      this.notifications.sendSuccess(`Successfully received ${receiveAmount.isZero() ? '' : this.noZerosPipe.transform(receiveAmount.toFixed(6)) } FAST!`, { identifier: 'success-receive' });
 
       // remove after processing
       // list also updated with reloadBalances but not if called too fast

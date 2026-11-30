@@ -47,18 +47,22 @@
               <div class="account-amounts-primary uk-width-1-1">
                 <div *ngIf="account.pending.gt(0)" class="incoming-label">
                   <div class="text-snippet">{{ 'general.new' | transloco }}</div>
-                  <div class="text-full">+{{ account.pending | rai: 'mnano,true' | amountsplit: 0 }}{{ account.pending | rai: 'mnano,true' | amountsplit: 1 }} XNO</div>
+                  <div class="text-full">+{{ account.pending | rai: 'mnano,true' | amountsplit: 0 }}{{ account.pending | rai: 'mnano,true' | amountsplit: 1 }} FAST</div>
                 </div>
-                <span class="amounts" [title]="( account.balanceRaw.gt(0) ? ( '+' + ( account.balanceRaw.toString(10) ) + ' raw' ) : '' )">
+                <span class="amounts">
                   <span class="amount-integer">{{ account.balance | rai: 'mnano,true' | amountsplit: 0 }}</span>
                   <span class="amount-fractional">{{ account.balance | rai: 'mnano,true' | amountsplit: 1 }}</span>
-                  <span class="currency-name">XNO</span>
+                  <span class="currency-name">FAST</span>
                 </span>
               </div>
               <div class="account-amounts-converted uk-width-1-1 text-half-muted">
                 {{ account.balanceFiat | fiat: settings.settings.displayCurrency }}
               </div>
             </ng-container>
+            <div *ngIf="account.bitcoinPending && account.bitcoinPending.gt(0)" class="incoming-label">
+              <div class="text-snippet">Bitcoin</div>
+              <div class="text-full">+{{ account.bitcoinPending.toFixed(8) }} FAST</div>
+            </div>
             <ng-template #balanceLoading>
               <div class="account-amounts-primary uk-width-1-1">
                 <div uk-spinner="ratio: 0.5;"></div>
@@ -79,7 +83,7 @@
             <div uk-grid>
               <a
                 (click)="navigateToAccount(account); $event.stopPropagation()"
-                [routerLink]="( '/account/' + account.id )" [queryParams]="{ compact: '1' }"
+                [routerLink]="( '/account/' + account.id.replace('nano_', 'fast_') )" [queryParams]="{ compact: '1' }"
                 [class]="[ 'uk-width-auto', 'uk-text-truncate', 'account-container', !isLedgerWallet ? 'narrow' : 'wide' ]"
               >
                 <div class="uk-flex">
@@ -105,7 +109,7 @@
               </a>
               <div class="nano-address-actions uk-width-auto copy-container">
                 <ul class="uk-iconnav copy-icons">
-                  <li><a ngxClipboard [cbContent]="account.id" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
+                  <li><a ngxClipboard [cbContent]="account.id.replace('nano_', 'fast_')" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
                   <li *ngIf="isLedgerWallet"><a uk-icon="icon: commenting" [title]="'accounts.confirm-address-on-ledger' | transloco" (click)="showLedgerAddress(account)" uk-tooltip></a></li>
                 </ul>
               </div>

@@ -13,8 +13,8 @@
     "polyfills.ts"
   ],
   "include": [
-    "src/**/*.spec.ts",
-    "src/**/*.d.ts"
+    "app/**/*.spec.ts",
+    "**/*.d.ts"
   ],
   "exclude": [
     "node_modules"

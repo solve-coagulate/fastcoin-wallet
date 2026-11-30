@@ -71,6 +71,10 @@ import { KeygeneratorComponent } from './components/keygenerator/keygenerator.co
 import { NanoTransactionMobileComponent } from './components/helpers/nano-transaction-mobile/nano-transaction-mobile.component';
 import { TranslocoRootModule } from './transloco/transloco-root.module';
 import { NoPaddingZerosPipe } from './pipes/no-padding-zeros.pipe';
+import { FastcoinWalletComponent } from './components/fastcoin-wallet/fastcoin-wallet.component';
+import { FastcoinAddressService } from './services/fastcoin-address.service';
+import { FastcoinNodeService } from './services/fastcoin-node.service';
+import { FastcoinWalletService } from './services/fastcoin-wallet.service';
 
 @NgModule({
   declarations: [
@@ -111,7 +115,8 @@ import { NoPaddingZerosPipe } from './pipes/no-padding-zeros.pipe';
     MultisigComponent,
     KeygeneratorComponent,
     NanoTransactionMobileComponent,
-    NoPaddingZerosPipe
+    NoPaddingZerosPipe,
+    FastcoinWalletComponent
   ],
   imports: [
     BrowserModule,
@@ -148,7 +153,10 @@ import { NoPaddingZerosPipe } from './pipes/no-padding-zeros.pipe';
     QrModalService,
     DeeplinkService,
     MusigService,
-    NoPaddingZerosPipe
+    NoPaddingZerosPipe,
+    FastcoinAddressService,
+    FastcoinNodeService,
+    FastcoinWalletService
   ],
   bootstrap: [AppComponent]
 })

@@ -1,0 +1,14 @@
+<section class="fastcoin-funding" *ngIf="account" aria-label="Fastcoin Bitcoin funding address">
+  <span class="funding-label">{{fundingNetwork || 'Bitcoin funding'}}</span>
+  <span *ngIf="fundingError" role="status">{{fundingError}}</span>
+  <span *ngIf="!fundingAddress && !fundingError">Loading address…</span>
+  <p class="funding-warning" *ngIf="fundingAddress">
+    {{fundingNetwork === 'Bitcoin mainnet' ? 'Bitcoin mainnet uses real BTC.' : 'Use test coins on ' + fundingNetwork + ' only.'}}
+    Sending to this address burns the coins permanently. They cannot be withdrawn or refunded.
+    Eligible deposits can be claimed by <code class="funding-address">{{fundingAccount}}</code>.
+  </p>
+  <code class="funding-address" *ngIf="fundingAddress">{{fundingAddress}}</code>
+  <button class="uk-button uk-button-default uk-button-small" *ngIf="fundingAddress" ngxClipboard [cbContent]="fundingAddress" (cbOnSuccess)="notice = 'Bitcoin address copied'">Copy</button>
+  <button class="uk-button uk-button-default uk-button-small" *ngIf="fundingQr" type="button" (click)="showFundingQr = !showFundingQr">{{showFundingQr ? 'Hide QR' : 'QR'}}</button>
+  <img class="funding-qr" *ngIf="showFundingQr && fundingQr" [src]="fundingQr" alt="QR code for Bitcoin funding address">
+</section>

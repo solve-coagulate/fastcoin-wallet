@@ -20,14 +20,16 @@
           </div>
         </div>
         <div class="account-balances">
+          <div class="uk-alert-danger" *ngIf="accountLoadError">{{accountLoadError}}</div>
           <ng-container *ngIf="!loadingAccountDetails else cardBalancesLoading">
             <div class="balance-container primary">
-              <div class="currency-name">XNO</div>
-              <div class="amount-container">
+              <div class="currency-name">FAST</div>
+              <div class="amount-container" *ngIf="!accountLoadError; else unavailableBalance">
                 <div class="amount-integer">{{ !account ? 0 : (account.balance || 0 | rai: 'mnano,true') | amountsplit: 0 }}</div>
                 <div class="amount-fractional">{{ !account ? 0 : (account.balance || 0 | rai: 'mnano,true') | amountsplit: 1 }}</div>
                 <div class="amount-updating" *ngIf="wallet.updatingBalance && isConfigured()"><div uk-spinner="ratio: 0.5;"></div></div>
               </div>
+              <ng-template #unavailableBalance><div class="uk-text-muted uk-padding-small">FAST balance unavailable</div></ng-template>
             </div>
             <div class="balance-container converted" *ngIf="settings.settings.displayCurrency">
               <div class="currency-name"><span class="estimate-symbol">~</span>{{ settings.settings.displayCurrency }}</div>
@@ -53,9 +55,12 @@
 
     <div
       class="uk-card uk-card-default uk-margin"
-      [class.hide-on-small-viewports]="walletAccount && (showFullDetailsOnSmallViewports === false)"
     >
 
+      <div
+        class="fastcoin-account-details-content"
+        [class.hide-on-small-viewports]="walletAccount && (showFullDetailsOnSmallViewports === false)"
+      >
       <div class="account-details-header uk-card-header uk-visible-toggle">
 
         <div uk-grid>
@@ -114,7 +119,7 @@
                   </div>
                   <div class="nano-address-actions uk-width-auto" style="margin-top: 0;">
                     <ul class="uk-iconnav">
-                      <li><a ngxClipboard [cbContent]="accountID" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
+                      <li><a ngxClipboard [cbContent]="accountID.replace('nano_', 'fast_')" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
                       <li><a (click)="qrModal.show()" [title]="'general.show-qr-code' | transloco" uk-tooltip class="icon-qr-code"></a></li>
                     </ul>
                   </div>
@@ -173,21 +178,19 @@
                 <div class="account-amounts-primary">
                   <div
                     class="account-amounts-primary-confirmed"
-                    [title]="( (account && account.balanceRaw && account.balanceRaw.gt(0) ) ? ( '+' + ( account.balanceRaw.toString(10)  ) + ' raw' ) : '' )"
                   >
-                    <span class="amount-currency-symbol xno-symbol"></span>
+                    <span class="amount-currency-symbol fast-symbol">F</span>
                     <span class="amount-integer">{{ !account ? 0 : (account.balance || 0 | rai: 'mnano,true') | amountsplit: 0 }}</span>
                     <span class="amount-fractional">{{ !account ? 0 : (account.balance || 0 | rai: 'mnano,true') | amountsplit: 1 }}</span>
                   </div>
                   <div
                     *ngIf="account && account.pending && (account.pending > 0)"
                     class="incoming-label"
-                    [title]="( (account && account.pendingRaw && account.pendingRaw.gt(0) ) ? ( '+' + ( account.pendingRaw.toString(10) ) + ' raw' ) : '' )"
                   >
                     <div class="text-snippet">{{ 'general.new' | transloco }}</div>
                     <div class="text-full">
                       <div class="amount-sign">+</div>
-                      <div class="amount-currency-symbol xno-symbol"></div>
+                      <div class="amount-currency-symbol fast-symbol">F</div>
                       <div class="amount-integer">{{ account.pending | rai: 'mnano,true' | amountsplit: 0 }}</div>
                       <div class="amount-fractional">{{ account.pending | rai: 'mnano,true' | amountsplit: 1 }}</div>
                     </div>
@@ -243,6 +246,9 @@
         <button class="uk-button uk-button-primary" (click)="showRemoteModal()">CREATE NEW BLOCK</button>
 
       </div>
+      </div>
+
+      <app-fastcoin-wallet #fastcoinWallet [naultAccount]="fastcoinWalletAccountView" *ngIf="fastcoinWalletAccount"></app-fastcoin-wallet>
 
     </div>
 
@@ -270,9 +276,16 @@
       </ul>
     </div>
 
+
     <div class="uk-overflow-hidden">
 
       <div class="transactions-list-mobile only-on-small-viewports">
+        <div class="rounded-area" *ngFor="let deposit of fastcoinDeposits; trackBy: bitcoinReceives.trackDeposit">
+          <div><strong>Bitcoin deposit</strong> <span class="uk-text-muted">· {{deposit.confirmations + ' / ' + deposit.required_confirmations + ' confirmations · ' + bitcoinReceives.status(deposit)}}</span></div>
+          <div class="uk-text-success">+{{deposit.fast_amount_display}} FAST</div>
+          <code class="uk-text-small">{{deposit.txid_display}}</code>
+          <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Submitting…' : 'Claim FAST'}}</button>
+        </div>
         <ng-container *ngFor="let transaction of pendingBlocks">
           <app-nano-transaction-mobile
             [transaction]="transaction"
@@ -338,6 +351,19 @@
         </thead>
         <tbody>
 
+        <tr *ngFor="let deposit of fastcoinDeposits; trackBy: bitcoinReceives.trackDeposit" class="uk-text-muted">
+          <td class="type-column"><span class="type uk-text-small uk-text-success" uk-icon="icon: plus-circle; ratio: 1.2;"></span></td>
+          <td class="account-column uk-text-middle uk-text-truncate">
+            <span class="uk-text-small">Bitcoin deposit · {{deposit.confirmations + ' / ' + deposit.required_confirmations + ' confirmations · ' + bitcoinReceives.status(deposit)}}</span><br>
+            <code class="uk-text-small">{{deposit.txid_display}}</code>
+          </td>
+          <td class="amount-column uk-text-middle uk-text-success">+{{deposit.fast_amount_display}} FAST</td>
+          <td class="date-column uk-text-middle">
+            <div>{{bitcoinReceives.status(deposit)}}</div>
+            <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Submitting…' : 'Claim FAST'}}</button>
+          </td>
+        </tr>
+
         <tr *ngFor="let pending of pendingBlocks" [class]="{ 'uk-text-muted': true, 'uk-hidden': pending.received }">
           <td class="type-column">
             <span class="type uk-text-small" uk-icon="icon: plus-circle; ratio: 1.2;"></span>
@@ -384,11 +410,11 @@
               </span>
             </ng-template>
           </ng-template>
-          <td class="amount-column uk-text-middle uk-text-muted" [title]="('Incoming Transaction') + ( (pending.amountRaw && (pending.amountRaw > 0) ) ? ( ', +' + ( pending.amountRaw.toString(10) ) + ' raw' ) : '' )">
+          <td class="amount-column uk-text-middle uk-text-muted" title="Incoming Transaction">
             <span class="uk-text-small">{{ 'general.blockactions.ready-to-receive' | transloco }}</span><br>
             <span class="amount-integer">{{ pending.amount | rai: 'mnano,true' | amountsplit: 0 }}</span>
             <span class="amount-fractional">{{ pending.amount | rai: 'mnano,true' | amountsplit: 1 }}</span>
-            <span class="currency-name">XNO</span>
+            <span class="currency-name">FAST</span>
             <div class="compact-actions-date">
               <ng-template [ngTemplateOutlet]="transactionActionsOrDate"></ng-template>
             </div>
@@ -412,19 +438,25 @@
           <td class="account-column uk-text-middle uk-visible-toggle uk-text-truncate">
             <div uk-grid class="uk-flex-nowrap">
               <div class="uk-width-auto uk-text-truncate" style="max-width: calc(100% - 35px);">
-                <a [routerLink]="'/account/' + (history.link_as_account || history.account)" class="account-container uk-text-truncate" [title]="'general.view-details' | transloco" uk-tooltip>
-                  <div class="identicon-name-row uk-text-truncate">
-                    <app-nano-identicon scale="6" [accountID]="history.link_as_account || history.account" [settingIdenticonsStyle]="settings.settings.identiconsStyle" class="nano-identicon" *ngIf="(settings.settings.identiconsStyle !== 'none')"></app-nano-identicon>
-                    <div class="account-label uk-text-truncate" *ngIf="history.addressBookName">{{ history.addressBookName }}</div>
-                  </div>
-                  <div class="nano-address-clickable nano-address-monospace uk-text-truncate">
-                    <app-nano-account-id [accountID]="history.link_as_account || history.account" middle="auto"></app-nano-account-id>
-                  </div>
-                </a>
+                <ng-container *ngIf="history.isBitcoinClaim; else nanoHistoryAccount">
+                  <div class="account-label uk-text-truncate">FAST Receive</div>
+                  <code class="uk-text-small">{{ history.bitcoinTxid }}</code>
+                </ng-container>
+                <ng-template #nanoHistoryAccount>
+                  <a [routerLink]="'/account/' + (history.link_as_account || history.account)" class="account-container uk-text-truncate" [title]="'general.view-details' | transloco" uk-tooltip>
+                    <div class="identicon-name-row uk-text-truncate">
+                      <app-nano-identicon scale="6" [accountID]="history.link_as_account || history.account" [settingIdenticonsStyle]="settings.settings.identiconsStyle" class="nano-identicon" *ngIf="(settings.settings.identiconsStyle !== 'none')"></app-nano-identicon>
+                      <div class="account-label uk-text-truncate" *ngIf="history.addressBookName">{{ history.addressBookName }}</div>
+                    </div>
+                    <div class="nano-address-clickable nano-address-monospace uk-text-truncate">
+                      <app-nano-account-id [accountID]="history.link_as_account || history.account" middle="auto"></app-nano-account-id>
+                    </div>
+                  </a>
+                </ng-template>
               </div>
               <div class="nano-address-actions uk-width-auto uk-flex uk-flex-bottom" style="margin-bottom: 11px !important; flex-shrink: 0;">
                 <ul class="uk-iconnav">
-                  <li><a ngxClipboard [cbContent]="history.link_as_account || history.account" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
+                  <li><a ngxClipboard [cbContent]="history.isBitcoinClaim ? history.bitcoinTxid : (history.link_as_account || history.account)" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
                 </ul>
               </div>
             </div>
@@ -484,7 +516,7 @@
               </ng-container>
               <span class="amount-integer">{{ history.amount | rai: 'mnano,true' | amountsplit: 0 }}</span>
               <span class="amount-fractional">{{ history.amount | rai: 'mnano,true' | amountsplit: 1 }}</span>
-              <span class="currency-name">XNO</span>
+              <span class="currency-name">FAST</span>
               <div class="compact-actions-date text-half-muted">
                 <ng-template [ngTemplateOutlet]="transactionActionsOrDate"></ng-template>
               </div>
@@ -602,14 +634,11 @@
                 <div class="uk-width-1-1">
                   <div class="uk-inline uk-width-1-1">
                     <a class="uk-form-icon uk-form-icon-flip form-icon-btn" (click)="setMaxAmount()" style="padding-right: 7px;" uk-tooltip title="Set Maximum Amount">Max</a>
-                    <input [(ngModel)]="amount" [ngClass]="{ 'uk-form-danger': amountStatus === 0 }" class="uk-input" id="form-horizontal-text" (input)="syncFiatPrice()" type="text" placeholder="Amount of {{ selectedAmount.name }} to send" maxlength="40">
-                  </div>
-                  <div *ngIf="amountRaw.gt(0)" class="uk-width-1-1 uk-width-3-5@m uk-text-small uk-text-muted uk-margin-remove">
-                    <span uk-tooltip title="Additional raw to send">+{{ amountRaw.toString(10) }} raw</span> &nbsp; <a class="uk-text-danger" (click)="resetRaw()" uk-tooltip title="Remove the additional raw amount from the total amount" uk-icon="icon: close"></a>
+                    <input [(ngModel)]="amount" [ngClass]="{ 'uk-form-danger': amountStatus === 0 }" class="uk-input" id="form-horizontal-text" (input)="onAmountInput()" type="text" inputmode="decimal" placeholder="Amount of {{ selectedAmount.name }} to send" maxlength="40">
                   </div>
                   <div class="uk-width-1-1" style="margin-top: 10px;" *ngIf="settings.settings.displayCurrency">
                     <div class="uk-width-1-1 uk-inline">
-                      <a class="uk-form-icon uk-link-reset uk-link-muted" style="padding-left: 7px;" uk-tooltip title="Last Price: {{ price.price.lastPrice | fiat: settings.settings.displayCurrency }} / XNO">{{ settings.settings.displayCurrency | currencySymbol }}</a>
+                      <a class="uk-form-icon uk-link-reset uk-link-muted" style="padding-left: 7px;" uk-tooltip title="Last Price: {{ price.price.lastPrice | fiat: settings.settings.displayCurrency }} / FAST">{{ settings.settings.displayCurrency | currencySymbol }}</a>
                       <input [(ngModel)]="amountFiat" (input)="syncNanoPrice()" style="padding-left: 50px !important;" class="uk-input" id="form-horizontal-text-fiat" type="text" placeholder="Amount of {{ settings.settings.displayCurrency }} to send">
                     </div>
                   </div>
@@ -626,7 +655,7 @@
           <div class="uk-form-controls">
             <div class="form-input-destination uk-inline uk-width-1-1">
               <a class="uk-form-icon uk-form-icon-flip" uk-icon="icon: camera" (click)="openQR('rep1','account')" uk-tooltip title="Scan from QR code"></a>
-              <input (blur)="validateRepresentative()" (input)="searchRepresentatives()" (focus)="searchRepresentatives()" (keyup.enter)="generateChange()" [(ngModel)]="representativeModel" class="uk-input" [ngClass]="{ 'uk-form-success': repStatus === 2, 'uk-form-danger': repStatus === 0 }" id="form-horizontal-text3" type="text" placeholder="nano_abc...123" #repInput>
+              <input (blur)="validateRepresentative()" (input)="searchRepresentatives()" (focus)="searchRepresentatives()" (keyup.enter)="generateChange()" [(ngModel)]="representativeModel" class="uk-input" [ngClass]="{ 'uk-form-success': repStatus === 2, 'uk-form-danger': repStatus === 0 }" id="form-horizontal-text3" type="text" placeholder="fast_abc...123" #repInput>
               
               <div *ngIf="(representativeResults$ | async).length" [hidden]="!showRepresentatives" class="nlt-dropdown uk-animation-slide-down-small uk-width-1-1 uk-card uk-card-default uk-card-body uk-position-absolute" style="z-index: 15000">
                 <ul class="uk-nav uk-nav-default">
@@ -704,7 +733,7 @@
             </span>
             <span class="nano-address-actions uk-width-auto" style="vertical-align: 1px;">
               <ul class="uk-iconnav">
-                <li><a ngxClipboard [cbContent]="accountID" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
+                <li><a ngxClipboard [cbContent]="accountID.replace('nano_', 'fast_')" (cbOnSuccess)="copied()" uk-icon="icon: copy" [title]="'general.copy' | transloco" uk-tooltip></a></li>
               </ul>
             </span>
           </div>
