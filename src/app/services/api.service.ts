@@ -4,11 +4,13 @@ import {HttpHeaders} from '@angular/common/http';
 import {NodeService} from './node.service';
 import {AppSettingsService} from './app-settings.service';
 import { TxType } from './util.service';
+import { FastcoinNodeService } from './fastcoin-node.service';
 
 @Injectable()
 export class ApiService {
   storeKey = `nanovault-active-difficulty`;
-  constructor(private http: HttpClient, private node: NodeService, private appSettings: AppSettingsService) { }
+  constructor(private http: HttpClient, private node: NodeService, private appSettings: AppSettingsService,
+    private fastcoinNode: FastcoinNodeService) { }
 
   private async request(action, data, skipError, url = '', validateResponse?, forceEndpoint = false): Promise<any> {
     data.action = action;
@@ -47,7 +49,7 @@ export class ApiService {
         );
     }
     return await this.http.post(apiUrl, data, options).toPromise()
-      .then(res => {
+      .then((res: any) => {
         if ( typeof validateResponse === 'function' ) {
           const { err } = validateResponse(res);
           const isValidResponse = (err == null);
@@ -62,6 +64,15 @@ export class ApiService {
           };
         };
 
+        // Nault's transaction views parse block contents as JSON strings.
+        const entries = action === 'blocks_info' ? Object.values(res?.blocks || {}) : action === 'block_info' ? [res] : [];
+        for (const entry of entries as any[]) {
+          if (entry?.contents && typeof entry.contents === 'object') entry.contents = JSON.stringify(entry.contents);
+        }
+        if (action === 'accounts_balances' && res?.balances) {
+          for (const balance of Object.values(res.balances) as any[]) balance.pending ??= balance.receivable;
+        }
+        if (action === 'account_info' && res?.receivable != null) res.pending ??= res.receivable;
         this.node.setOnline();
         return res;
       })
@@ -107,7 +118,9 @@ export class ApiService {
   }
 
   private normalizeFastcoinAddresses(value: any): any {
-    if (typeof value === 'string') return value.replace(/^fast_/, 'nano_');
+    const fastcoinWire = this.appSettings.settings.serverName === 'fastcoin' || this.fastcoinNode.hasVerifiedNetwork;
+    if (typeof value === 'string') return fastcoinWire
+      ? value.replace(/^nano_/, 'fast_') : value.replace(/^fast_/, 'nano_');
     if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item));
     if (value && typeof value === 'object') {
       Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key]));
@@ -122,18 +135,18 @@ export class ApiService {
     return await this.request('accounts_frontiers', { accounts }, false);
   }
   async accountsPending(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_pending', { accounts, count, source: true, include_only_confirmed: true }, false);
+    return await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false);
   }
   async accountsPendingLimit(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_pending', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
+    return await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
   }
   async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_pending',
+    return await this.request('accounts_receivable',
       { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false
     );
   }
   async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_pending',
+    return await this.request('accounts_receivable',
       { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false
     );
   }
@@ -145,7 +158,7 @@ export class ApiService {
   }
 
   async blocksInfo(blocks, endpoint = ''): Promise<{blocks: any, error?: string}> {
-    return await this.request('blocks_info', { hashes: blocks, pending: true, source: true }, false, endpoint, undefined, !!endpoint);
+    return await this.request('blocks_info', { hashes: blocks, receivable: true, source: true }, false, endpoint, undefined, !!endpoint);
   }
   async blockInfo(hash): Promise<any> {
     return await this.request('block_info', { hash: hash }, false);
@@ -187,6 +200,8 @@ export class ApiService {
     if (workServer !== '') {
       return await this.request('work_generate', { hash, difficulty }, true, workServer, validateResponse);
     }
+    // Rust's work_generate takes a decimal RpcU64. Dedicated work servers use hex.
+    difficulty = BigInt('0x' + difficulty).toString();
     if (endpoint !== '') {
       return await this.request('work_generate', { hash, difficulty }, false, endpoint, validateResponse, true);
     }
@@ -196,7 +211,7 @@ export class ApiService {
     return await this.request('active_difficulty', {}, false, endpoint);
   }
   async process(block, subtype: TxType, endpoint = ''): Promise<{ hash: string, error?: string }> {
-    return await this.request('process', { block: JSON.stringify(block), watch_work: 'false', subtype: TxType[subtype] }, false, endpoint, undefined, !!endpoint);
+    return await this.request('process', { json_block: true, block, watch_work: 'false', subtype: TxType[subtype] }, false, endpoint, undefined, !!endpoint);
   }
   async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
     // use unlimited count if 0
@@ -207,19 +222,19 @@ export class ApiService {
     }
   }
   async accountInfo(account, endpoint = ''): Promise<any> {
-    return await this.request('account_info', { account, pending: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
+    return await this.request('account_info', { account, receivable: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
   }
   async pending(account, count): Promise<any> {
-    return await this.request('pending', { account, count, source: true, include_only_confirmed: true }, false);
+    return await this.request('receivable', { account, count, source: true, include_only_confirmed: true }, false);
   }
   async pendingLimit(account, count, threshold): Promise<any> {
-    return await this.request('pending', { account, count, threshold, source: true, include_only_confirmed: true }, false);
+    return await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true }, false);
   }
   async pendingSorted(account, count): Promise<any> {
-    return await this.request('pending', { account, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    return await this.request('receivable', { account, count, source: true, include_only_confirmed: true, sorting: true }, false);
   }
   async pendingLimitSorted(account, count, threshold): Promise<any> {
-    return await this.request('pending', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    return await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
   }
   async version(): Promise<{rpc_version: number, store_version: number, protocol_version: number, node_vendor: string, network: string,
     network_identifier: string, build_info: string }> {
