@@ -1376,14 +1376,13 @@ export class WalletService {
     }
 
     this.processingPending = true;
-
+    try {
     const nextBlock = this.wallet.pendingBlocks[0];
     if (this.successfulBlocks.find(b => b.hash === nextBlock.hash)) {
       return setTimeout(() => this.processPendingBlocks(), 1500); // Block has already been processed
     }
     const walletAccount = this.getWalletAccount(nextBlock.account);
     if (!walletAccount) {
-      this.processingPending = false;
       return; // Dispose of the block, no matching account
     }
 
@@ -1409,16 +1408,15 @@ export class WalletService {
       this.wallet.pendingBlocksUpdate$.next(null);
     } else {
       if (this.isLedgerWallet()) {
-        this.processingPending = false;
         return null; // Denied to receive, stop processing
       }
-      this.processingPending = false;
       return this.notifications.sendError(`There was a problem receiving the transaction, try manually!`, {length: 10000});
     }
 
-    this.processingPending = false;
-
     setTimeout(() => this.processPendingBlocks(), 1500);
+    } finally {
+      this.processingPending = false;
+    }
   }
 
   saveWalletExport() {
