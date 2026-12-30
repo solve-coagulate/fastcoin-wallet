@@ -32,8 +32,9 @@ the incoming client address. Terminate TLS at the public ingress before this
 Nginx server. Enable
 `trust_forwarded_for = true` under `[public_wallet_api]` in the node's
 `config-rpc.toml` so the node's per-client limits distinguish website visitors.
-When running this Nginx container, use host networking (or an equivalent shared
-network namespace) so `::1` reaches the node's loopback listeners. Keep the
+Run this Nginx container with host networking (or an equivalent shared network
+namespace) so `::1` reaches the node's loopback listeners. It serves on
+`127.0.0.1:8080`; point the site's HTTPS ingress at that local address. Keep the
 normal RPC listener and raw node WebSocket port private; expose the WebSocket
 only through the HTTPS site's `/ws` proxy route. This website profile uses the
 isolated public RPC listener for HTTP wallet actions.
