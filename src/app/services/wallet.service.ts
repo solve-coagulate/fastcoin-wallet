@@ -1071,6 +1071,12 @@ export class WalletService {
         pending = await this.api.accountsPendingSorted(accountIDs);
       }
     }
+    this.wallet.accounts.forEach(account => {
+      account.pending = new BigNumber(0);
+      account.pendingRaw = new BigNumber(0);
+      account.pendingFiat = 0;
+      account.receivePow = false;
+    });
     // const allFrontiers = [];
     // for (const account in frontiers.frontiers) {
     //   allFrontiers.push({ account, frontier: frontiers.frontiers[account] });
