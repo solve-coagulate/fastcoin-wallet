@@ -26,8 +26,9 @@ local development, `npm run wallet:website` applies `proxy.conf.json` for the
 same routes.
 
 The production Nginx config proxies `/rpc` to `http://[::1]:28176/` and WebSocket
-upgrades from `/ws` to `http://[::1]:28078/`. It limits requests by visitor IP
-and simultaneous WebSockets by visitor IP, and replaces `X-Forwarded-For` with
+upgrades from `/ws` to `http://[::1]:28078/`. It allows short wallet startup
+bursts (20 requests/second with a 100-request burst) and limits simultaneous
+WebSockets by visitor IP. It replaces `X-Forwarded-For` with
 the incoming client address. Terminate TLS at the public ingress before this
 Nginx server. Enable
 `trust_forwarded_for = true` under `[public_wallet_api]` in the node's
