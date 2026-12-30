@@ -27,6 +27,7 @@ interface AppSettings {
   serverWS: string | null;
   serverAuth: string | null;
   bitcoinElectrumAPI: string | null;
+  bitcoinElectrumServers: string;
   minimumReceive: string | null;
   walletVersion: number | null;
   lightModeEnabled: boolean;
@@ -57,6 +58,9 @@ export class AppSettingsService {
     serverWS: environment.fastcoinNodeWs,
     serverAuth: null,
     bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
+    bitcoinElectrumServers: environment.fastcoinBitcoinNetwork === 'mainnet'
+      ? 'ssl://electrum.mineracks.com:50002'
+      : environment.fastcoinBitcoinNetwork === 'testnet4' ? 'ssl://testnet4-electrum.mineracks.com:50002' : '',
     minimumReceive: '0.000001',
     walletVersion: 1,
     lightModeEnabled: false,
@@ -204,6 +208,9 @@ export class AppSettingsService {
       serverWS: environment.fastcoinNodeWs,
       serverAuth: null,
       bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
+      bitcoinElectrumServers: environment.fastcoinBitcoinNetwork === 'mainnet'
+        ? 'ssl://electrum.mineracks.com:50002'
+        : environment.fastcoinBitcoinNetwork === 'testnet4' ? 'ssl://testnet4-electrum.mineracks.com:50002' : '',
       minimumReceive: '0.000001',
       walletVersion: 1,
       lightModeEnabled: false,

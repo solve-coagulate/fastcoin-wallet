@@ -164,6 +164,7 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
   serverAPIUpdated = null;
   serverWS = null;
   serverAuth = null;
+  bitcoinElectrumServers = '';
   bitcoinNetwork: 'mainnet'|'regtest'|'testnet4' = 'regtest';
   bitcoinDiagnostics: any = null;
   bitcoinDiagnosticsError = '';
@@ -209,6 +210,7 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
     this.serverAPIUpdated = this.serverAPI;
     this.serverWS = settings.serverWS;
     this.serverAuth = settings.serverAuth;
+    this.bitcoinElectrumServers = settings.bitcoinElectrumServers || '';
     this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
     this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
     this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
@@ -488,6 +490,7 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
       serverAPI: null,
       serverWS: null,
       serverAuth: null,
+      bitcoinElectrumServers: this.bitcoinElectrumServers,
     };
 
     // Validate with the URL parser before deriving Fastcoin's websocket URL;

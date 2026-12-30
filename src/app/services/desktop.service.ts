@@ -33,4 +33,9 @@ export class DesktopService {
     return true;
   }
 
+  invoke(channel: string, ...args): Promise<any> | null {
+    if (!this._ipc || typeof this._ipc.invoke !== 'function') return null;
+    return this._ipc.invoke(channel, ...args);
+  }
+
 }

@@ -15,6 +15,7 @@ import {LedgerService} from './ledger.service';
 import { NoPaddingZerosPipe } from 'app/pipes/no-padding-zeros.pipe';
 import { FastcoinNodeService } from './fastcoin-node.service';
 import { FastcoinWalletService } from './fastcoin-wallet.service';
+import { FastcoinElectrumService } from './fastcoin-electrum.service';
 
 export type WalletType = 'seed' | 'ledger' | 'privateKey' | 'expandedKey';
 
@@ -107,7 +108,6 @@ export class WalletService {
   storeKey = `nanovault-wallet`;
   readonly bitcoinDepositsUpdated$ = new Subject<{ account: string; candidates: any[]; loading: boolean; error: string }>();
   private bitcoinViewPolling = false;
-  private bitcoinView = '';
   private bitcoinLastPollScan = 0;
   private bitcoinDepositScans = new Map<string, Promise<void>>();
   private bitcoinDepositRescanRequested = new Set<string>();
@@ -161,7 +161,8 @@ export class WalletService {
     private noZerosPipe: NoPaddingZerosPipe,
     private notifications: NotificationService,
     private fastcoinNode: FastcoinNodeService,
-    private fastcoinWallet: FastcoinWalletService) {
+    private fastcoinWallet: FastcoinWalletService,
+    private fastcoinElectrum: FastcoinElectrumService) {
     this.websocket.connected$.subscribe(connected => {
       if (connected && this.wallet.accounts.length) this.refreshBitcoinDeposits();
     });
@@ -720,23 +721,18 @@ export class WalletService {
     this.wallet.bitcoinDeposits = [];
   }
 
-  /** Poll the node's Bitcoin verifier and refresh on a changed view or ledger catch-up. */
+  /** Refresh Bitcoin history periodically without requiring node polling. */
   async pollBitcoinDeposits(): Promise<void> {
-    if (this.bitcoinViewPolling || !this.wallet.accounts.length || this.appSettings.settings.serverName === 'offline') return;
+    if (this.bitcoinViewPolling || !this.wallet.accounts.length || this.appSettings.settings.serverName === 'offline'
+      || Date.now() - this.bitcoinLastPollScan < 60_000) return;
     this.bitcoinViewPolling = true;
     const scope = this.bitcoinDepositCacheKey('');
     try {
-      const status = await this.fastcoinNode.bitcoinStatus();
+      await this.refreshBitcoinDeposits();
       if (scope !== this.bitcoinDepositCacheKey('')) return;
-      const view = `${scope}:${status.revision}`;
-      if (view !== this.bitcoinView || Date.now() - this.bitcoinLastPollScan >= 60_000) {
-        this.bitcoinView = view;
-        this.bitcoinLastPollScan = Date.now();
-        await this.refreshBitcoinDeposits();
-      }
+      this.bitcoinLastPollScan = Date.now();
     } catch (error) {
       if (scope !== this.bitcoinDepositCacheKey('')) return;
-      this.bitcoinView = '';
       const message = error.message || 'Bitcoin verification is unavailable';
       for (const account of this.wallet.accounts) {
         if (account.bitcoinDepositError === message) continue;
@@ -765,7 +761,6 @@ export class WalletService {
     signal?: AbortSignal): Promise<void> {
     const account = this.getWalletAccount(accountID);
     if (!account) throw new Error('Select a wallet account before checking Bitcoin deposits');
-    const endpoint = this.fastcoinNode.endpoint;
     const scope = this.bitcoinDepositCacheKey(accountID);
     const assertSearchCurrent = () => {
       if (signal?.aborted) throw new Error('Bitcoin deposit search cancelled');
@@ -773,35 +768,8 @@ export class WalletService {
         throw new Error('The wallet account or Fastcoin node changed. Start the Bitcoin deposit search again.');
       }
     };
-    const isUnopened = async () => {
-      const state = await this.fastcoinNode.accountInfo(accountID.replace(/^nano_/, 'fast_'), endpoint);
-      assertSearchCurrent();
-      return state.unopened === true;
-    };
     assertSearchCurrent();
-
-    // Only accounts without an open block require a signed discovery request.
-    // The saved frontier can be stale or absent after changing node or network.
-    let announce = !this.isLedgerWallet() && await isUnopened();
-    if (announce && this.isLocked()) {
-      onStatus?.('unlock');
-      const unlocked = await this.requestWalletUnlock();
-      if (!unlocked) throw new Error('Bitcoin deposit search cancelled while the wallet remained locked');
-      assertSearchCurrent();
-      // The account may have opened while the password dialog was visible.
-      announce = await isUnopened();
-    }
-    onStatus?.(announce ? 'search' : 'lookup');
-    if (announce) {
-      if (this.isLocked() || !account.keyPair?.secretKey) throw new Error('Unlock the wallet to authorize this Bitcoin deposit search');
-      try {
-        await this.fastcoinWallet.announceBitcoinAccount(account);
-      } finally {
-        this.fastcoinWallet.clearAccount(false);
-      }
-      assertSearchCurrent();
-    }
-
+    onStatus?.('lookup');
     await this.refreshBitcoinDeposits([accountID]);
     assertSearchCurrent();
     if ((account.bitcoinDeposits || []).length || account.bitcoinDepositError) return;
@@ -866,7 +834,9 @@ export class WalletService {
         if (seenCursors.has(cursorKey)) throw new Error('Bitcoin deposit history cursor repeated');
         seenCursors.add(cursorKey);
         if (++pages > 256) throw new Error('Reached the bounded Bitcoin history scan limit');
-        const result = await this.fastcoinNode.candidates(account.id, cursor);
+        const publicKey = this.util.uint8.toHex(this.util.account.getAccountPublicKey(account.id));
+        const result = await this.fastcoinElectrum.candidates(publicKey, cursor, this.fastcoinNode.config.bitcoinNetwork,
+          this.fastcoinNode.config.requiredConfirmations);
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
         if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin verification changed during discovery');
         revision = result.revision;
