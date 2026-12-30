@@ -85,7 +85,9 @@ export class FastcoinWalletService {
   }
 
   /** Ask Fastcoin peers to look for Bitcoin deposits to an unopened account. */
-  async announceBitcoinAccount(naultAccount: any): Promise<void> {
+  async announceBitcoinAccount(naultAccount: any, signal?: AbortSignal): Promise<void> {
+    const assertNotAborted = () => { if (signal?.aborted) throw new Error('Bitcoin peer search cancelled'); };
+    assertNotAborted();
     const account = this.attachAccount(naultAccount);
     if (!account) throw new Error('Select a Fastcoin account to announce');
     const endpoint = this.node.endpoint;
@@ -107,9 +109,12 @@ export class FastcoinWalletService {
       throw new Error('Unlock the Nault wallet once to authorize Bitcoin peer discovery for this account');
     }
     block.signature = signature;
+    assertNotAborted();
     const work = await this.node.work(this.addresses.toTransport(account.publicKey), account.publicKey, previous, endpoint);
+    assertNotAborted();
     this.assertEndpoint(endpoint);
     block.work = work;
+    assertNotAborted();
     await this.node.announceBitcoinAccount(block, endpoint);
   }
 

@@ -11,6 +11,7 @@ export interface FastcoinCandidatePage {
   candidates: any[];
   next: FastcoinCandidateCursor;
   hasMore: boolean;
+  complete?: boolean;
   requiredConfirmations: number;
   revision: string;
 }
@@ -142,10 +143,13 @@ export class FastcoinNodeService {
   }
 
   async accountInfo(account: string, endpoint = this.endpoint): Promise<any> {
-    const data = await this.post({ action: 'account_info', account: account.replace(/^nano_/, 'fast_'), receivable: true, representative: true, weight: true }, endpoint);
+    const data = await this.post({ action: 'account_info', account: account.replace(/^nano_/, 'fast_'), receivable: false, representative: true, weight: false }, endpoint);
     if (data.error) {
       if (/account not found/i.test(data.error)) return { unopened: true, balance: '0', frontier: null, representative: null };
       throw new Error(data.error);
+    }
+    if (this.boolean(data.scan_complete) === false && Object.prototype.hasOwnProperty.call(data, 'scan_complete')) {
+      throw new Error('Fastcoin node stopped the account lookup at its ledger safety limit');
     }
     if (typeof data.balance !== 'string' || !/^\d+$/.test(data.balance)) throw new Error('Node returned an invalid account balance');
     return data;
@@ -239,13 +243,12 @@ export class FastcoinNodeService {
     if (response.error) throw new Error(response.error);
     const cppResponse = Object.prototype.hasOwnProperty.call(response, 'providers_available');
     const providersConfigured = this.boolean(cppResponse ? response.providers_available : response.providers_configured);
-    if (cppResponse && (!this.boolean(response.local_scan_complete)
-      || (this.boolean(response.providers_available) && !this.boolean(response.provider_scan_complete)))) {
-      throw new Error('Fastcoin node Bitcoin deposit history is incomplete');
-    }
-    if (providersConfigured && !cppResponse && (!this.boolean(response.history_complete) || this.boolean(response.truncated))) {
-      throw new Error('Fastcoin node Bitcoin deposit history is incomplete');
-    }
+    const complete = cppResponse
+      ? this.boolean(response.local_scan_complete)
+        && (!providersConfigured || this.boolean(response.provider_scan_complete))
+      : (Object.prototype.hasOwnProperty.call(response, 'history_complete')
+        ? this.boolean(response.history_complete) : !providersConfigured)
+        && !this.boolean(response.truncated);
     if (!Array.isArray(response.deposits)) throw new Error('Node returned an invalid Bitcoin deposit list');
     const requiredValue = cppResponse ? requiredConfirmations : response.required_confirmations;
     const required = requiredValue == null && !providersConfigured ? requiredConfirmations :
@@ -281,7 +284,8 @@ export class FastcoinNodeService {
           claimable: !consumed && confirmations >= required && claimable });
       }
     }
-    return { candidates, providersConfigured, next: { historyOffset: 0, historyOutputOffset: 0 }, hasMore: false,
+    return { candidates, providersConfigured, ...(!complete ? { complete: false } : {}),
+      next: { historyOffset: 0, historyOutputOffset: 0 }, hasMore: false,
       requiredConfirmations: required,
       revision: `${response.bitcoin_tip_height || response.provider_scan_complete || response.local_scan_complete || 'unknown'}:${candidates.length}` };
   }

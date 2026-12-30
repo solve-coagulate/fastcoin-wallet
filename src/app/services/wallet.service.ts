@@ -784,14 +784,14 @@ export class WalletService {
       if (nodeAccount.unopened) {
         onStatus?.('search');
         try {
-          await this.fastcoinWallet.announceBitcoinAccount(account);
+          await this.fastcoinWallet.announceBitcoinAccount(account, signal);
         } catch (error) {
           if (!/Unlock the Nault wallet once to authorize Bitcoin peer discovery/.test(error?.message || '')) throw error;
           onStatus?.('unlock');
           const unlocked = await this.requestWalletUnlock();
           assertSearchCurrent();
           if (!unlocked) throw new Error('Bitcoin peer search cancelled');
-          await this.fastcoinWallet.announceBitcoinAccount(account);
+          await this.fastcoinWallet.announceBitcoinAccount(account, signal);
         }
       }
     }
@@ -850,6 +850,7 @@ export class WalletService {
     let cursor = { historyOffset: 0, historyOutputOffset: 0 };
     const seenCursors = new Set<string>();
     let revision: string;
+    let scanComplete = true;
     try {
       let pages = 0;
       while (true) {
@@ -860,6 +861,7 @@ export class WalletService {
         const result = await this.fastcoinNode.candidates(account.id, cursor);
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
         account.bitcoinProvidersConfigured = result.providersConfigured;
+        scanComplete = scanComplete && result.complete !== false;
         if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin verification changed during discovery');
         revision = result.revision;
         all.push(...result.candidates
@@ -870,13 +872,16 @@ export class WalletService {
         cursor = result.next;
       }
       const latestClaims = this.claimedBitcoinDepositTxids.get(cacheKey) || claimed;
-      const nextDeposits = all.filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      const returned = all.filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      const nextDeposits = scanComplete ? returned : Array.from(new Map(
+        [...previous, ...returned].map(candidate => [`${String(candidate.txid).toLowerCase()}:${candidate.vout}`, candidate])
+      ).values()).filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
       const previousKeys = new Set(previous.map(candidate => `${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       const newlyFound = nextDeposits.filter(candidate => !previousKeys.has(`${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       account.bitcoinDeposits = nextDeposits;
       account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
       account.bitcoinDepositError = '';
-      account.bitcoinDepositsStale = false;
+      account.bitcoinDepositsStale = !scanComplete;
       this.cacheBitcoinDeposits(account.id, account.bitcoinDeposits);
       if (newlyFound.length) {
         const claimable = newlyFound.some(candidate => candidate.claimable);
@@ -884,7 +889,7 @@ export class WalletService {
           `${newlyFound.length} Bitcoin deposit${newlyFound.length === 1 ? '' : 's'} found for account #${account.index}. ${claimable ? 'Open Receive to review it.' : 'Waiting for node verification.'}`,
           { length: 10000, identifier: `bitcoin-deposit-found-${account.id}` });
       }
-      return true;
+      return scanComplete;
     } catch (error) {
       if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
       if (!account.bitcoinDeposits) account.bitcoinDeposits = [];
@@ -1176,6 +1181,8 @@ export class WalletService {
 
     this.wallet.balanceInitialized = true;
 
+    // Allow the receive path to start a fresh balance scan after it commits a block.
+    this.wallet.updatingBalance = false;
     if (this.wallet.pendingBlocks.length) {
       await this.processPendingBlocks();
     }

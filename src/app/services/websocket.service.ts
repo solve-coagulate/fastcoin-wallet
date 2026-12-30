@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
 import {AppSettingsService} from './app-settings.service';
+import {FastcoinNodeService} from './fastcoin-node.service';
 
 @Injectable()
 export class WebsocketService {
@@ -22,7 +23,9 @@ export class WebsocketService {
   newTransactions$ = new BehaviorSubject(null);
   connected$ = new BehaviorSubject(false);
 
-  constructor(private appSettings: AppSettingsService) { }
+  constructor(private appSettings: AppSettingsService, private fastcoinNode: FastcoinNodeService) {
+    this.fastcoinNode.profileUpdated.subscribe(() => this.forceReconnect());
+  }
 
   forceReconnect() {
     console.log('Reconnecting Websocket...');
@@ -159,16 +162,20 @@ export class WebsocketService {
   }
 
   private transportAccount(account: string): string {
-    return this.appSettings.settings.serverName === 'fastcoin' ? account.replace(/^nano_/, 'fast_') : account;
+    return this.isFastcoinServer() ? account.replace(/^nano_/, 'fast_') : account;
   }
 
   private normalizeFastcoinAddresses(value: any): any {
-    if (this.appSettings.settings.serverName !== 'fastcoin') return value;
+    if (!this.isFastcoinServer()) return value;
     if (typeof value === 'string') return value.replace(/^fast_/, 'nano_');
     if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item));
     if (value && typeof value === 'object') {
       Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key]));
     }
     return value;
+  }
+
+  private isFastcoinServer(): boolean {
+    return this.appSettings.settings.serverName === 'fastcoin' || this.fastcoinNode.hasVerifiedNetwork;
   }
 }

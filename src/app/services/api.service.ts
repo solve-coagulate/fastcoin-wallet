@@ -142,6 +142,7 @@ export class ApiService {
 
   async accountsBalances(accounts: string[]): Promise<{balances: any }> {
     const response = await this.request('accounts_balances', { accounts }, false);
+    this.ensureCompleteScan(response);
     if (response?.balances) response.balances = this.normalizeFastcoinAccountMap(response.balances);
     return response;
   }
@@ -179,11 +180,13 @@ export class ApiService {
 
   private ensureCompleteScan(response: any): void {
     if (response?.scan_complete === false || response?.scan_complete === '0') {
-      throw new Error('Fastcoin node stopped a receivable scan at its safety limit. Narrow the account list or retry later.');
+      throw new Error('Node stopped this ledger scan at its safety limit. Narrow the query or retry later.');
     }
   }
   async delegatorsCount(account: string): Promise<{ count: string }> {
-    return await this.request('delegators_count', { account }, false);
+    const response = await this.request('delegators_count', { account }, false);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async representativesOnline(): Promise<{ representatives: any }> {
     return await this.request('representatives_online', { }, false);
@@ -262,26 +265,39 @@ export class ApiService {
   }
   async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
     // use unlimited count if 0
+    let response;
     if (count === 0) {
-      return await this.request('account_history', { account, raw, offset, reverse}, false);
+      response = await this.request('account_history', { account, raw, offset, reverse}, false);
     } else {
-      return await this.request('account_history', { account, count, raw, offset, reverse}, false);
+      response = await this.request('account_history', { account, count, raw, offset, reverse}, false);
     }
+    this.ensureCompleteScan(response);
+    return response;
   }
   async accountInfo(account, endpoint = ''): Promise<any> {
-    return await this.request('account_info', { account, receivable: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
+    const response = await this.request('account_info', { account, receivable: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async pending(account, count): Promise<any> {
-    return await this.request('receivable', { account, count, source: true, include_only_confirmed: true }, false);
+    const response = await this.request('receivable', { account, count, source: true, include_only_confirmed: true }, false);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async pendingLimit(account, count, threshold): Promise<any> {
-    return await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true }, false);
+    const response = await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true }, false);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async pendingSorted(account, count): Promise<any> {
-    return await this.request('receivable', { account, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    const response = await this.request('receivable', { account, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async pendingLimitSorted(account, count, threshold): Promise<any> {
-    return await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    const response = await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    this.ensureCompleteScan(response);
+    return response;
   }
   async version(): Promise<{rpc_version: number, store_version: number, protocol_version: number, node_vendor: string, network: string,
     network_identifier: string, build_info: string }> {
