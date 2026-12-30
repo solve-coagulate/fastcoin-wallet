@@ -81,12 +81,22 @@ describe('FastcoinNodeService', () => {
       required_confirmations: 1008, claimable: false, unconfirmed: false }));
   });
 
-  it('rejects incomplete history and a node maturity mismatch', async () => {
+  it('preserves partial history status and rejects a node maturity mismatch', async () => {
     await verifyRegtestProfile();
     const syncing = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: false,
-      truncated: true, required_confirmations: 1008, deposits: [] }));
-    await expectAsync(syncing).toBeRejectedWithError(/history is incomplete/);
+      truncated: true, required_confirmations: 1008, deposits: [{ txid, height: '10', confirmations: '1008',
+        status: 'verified', claimable: true, outputs: [{ vout: '0', satoshis: '1200', claimed_by: null }] }] }));
+    await expectAsync(syncing).toBeResolvedTo(jasmine.objectContaining({
+      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: true, complete: false,
+    }));
+    const peerOnly = service.candidates(account);
+    http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: false, history_complete: false,
+      truncated: false, required_confirmations: 1008, deposits: [{ txid, height: '10', confirmations: '1008',
+        status: 'verified', claimable: true, outputs: [{ vout: '0', satoshis: '1200', claimed_by: null }] }] }));
+    await expectAsync(peerOnly).toBeResolvedTo(jasmine.objectContaining({
+      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: false, complete: false,
+    }));
     const wrongMaturity = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: true,
       truncated: false, required_confirmations: 6, deposits: [] }));

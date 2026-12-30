@@ -29,34 +29,35 @@ export class WebsocketService {
 
   forceReconnect() {
     console.log('Reconnecting Websocket...');
-    if (this.socket.connected && this.socket.ws) {
-      // Override the onclose event so it doesnt try to reconnect the old instance
-      this.socket.ws.onclose = event => {
-      };
-      this.socket.ws.close();
-      delete this.socket.ws;
-      this.socket.connected = false;
+    const oldSocket = this.socket.ws;
+    if (oldSocket) {
+      oldSocket.onopen = null;
+      oldSocket.onerror = null;
+      oldSocket.onclose = null;
+      oldSocket.onmessage = null;
+      if (oldSocket.readyState === WebSocket.CONNECTING || oldSocket.readyState === WebSocket.OPEN) oldSocket.close();
     }
-
-    setTimeout(() => this.connect(), 250);
+    this.socket.ws = null;
+    this.socket.connected = false;
+    this.connected$.next(false);
+    this.connect();
   }
 
   connect() {
-    if (this.socket.connected && this.socket.ws) {
-      // Already connected
-      return;
+    if (this.socket.ws) {
+      if (this.socket.ws.readyState === WebSocket.CONNECTING || this.socket.ws.readyState === WebSocket.OPEN) return;
+      this.socket.ws = null;
     }
     if (!this.appSettings.settings.serverWS) {
       console.log('No Websocket server available.');
       return;
     }
-    delete this.socket.ws; // Maybe this will erase old connections
-
     const wsUrl = this.appSettings.settings.serverWS;
     const ws = new WebSocket(wsUrl);
     this.socket.ws = ws;
 
     ws.onopen = event => {
+      if (this.socket.ws !== ws) return;
       this.socket.connected = true;
       this.connected$.next(true);
       this.queuedCommands.forEach(queueevent => ws.send(JSON.stringify(queueevent)));
@@ -71,11 +72,14 @@ export class WebsocketService {
       }
     };
     ws.onerror = event => {
+      if (this.socket.ws !== ws) return;
       // this.socket.connected = false;
       console.log(`Socket error`, event);
     };
     ws.onclose = event => {
+      if (this.socket.ws !== ws) return;
       this.socket.connected = false;
+      this.socket.ws = null;
       this.connected$.next(false);
       console.log(`Socket close`, event);
 
@@ -83,6 +87,7 @@ export class WebsocketService {
       setTimeout(() => this.attemptReconnect(), this.reconnectTimeout);
     };
     ws.onmessage = event => {
+      if (this.socket.ws !== ws) return;
       try {
         const newEvent = JSON.parse(event.data);
         console.log('WS', newEvent);
@@ -117,19 +122,18 @@ export class WebsocketService {
 
 
   subscribeAccounts(accountIDs: string[]) {
-    const event = {
-      action: 'subscribe',
-      topic: 'confirmation',
-      options: {
-        accounts: accountIDs.map(account => this.transportAccount(account))
-      }
-    };
-
     accountIDs.forEach(account => {
       if (this.subscribedAccounts.indexOf(account) === -1) {
         this.subscribedAccounts.push(account); // Keep a unique list of subscriptions for reconnecting
       }
     });
+    const event = {
+      action: 'subscribe',
+      topic: 'confirmation',
+      options: {
+        accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
+      }
+    };
     if (!this.socket.connected) {
       this.queuedCommands.push(event);
       if (this.queuedCommands.length >= 3) {
@@ -141,20 +145,19 @@ export class WebsocketService {
   }
 
   unsubscribeAccounts(accountIDs: string[]) {
-    const event = {
-      action: 'unsubscribe',
-      topic: 'confirmation',
-      options: {
-        accounts: accountIDs.map(account => this.transportAccount(account))
-      }
-    };
-
     accountIDs.forEach(account => {
       const existingIndex = this.subscribedAccounts.indexOf(account);
       if (existingIndex !== -1) {
         this.subscribedAccounts.splice(existingIndex, 1); // Remove from our internal subscription list
       }
     });
+    const event = {
+      action: 'subscribe',
+      topic: 'confirmation',
+      options: {
+        accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
+      }
+    };
     // If we aren't connected, we don't need to do anything.  On reconnect, it won't subscribe.
     if (this.socket.connected) {
       this.socket.ws.send(JSON.stringify(event));

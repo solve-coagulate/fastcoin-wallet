@@ -31,8 +31,13 @@ export class BitcoinReceiveService {
           row.confirmations = Math.min(Number(row.confirmations), Number(deposit.confirmations));
           row.required_confirmations = Math.max(Number(row.required_confirmations), Number(deposit.required_confirmations));
           row.unconfirmed = row.unconfirmed || deposit.unconfirmed;
+          row.stale = row.stale || (deposit.stale === undefined
+            ? !!account.bitcoinDepositsStale || !!account.bitcoinDepositError
+            : !!deposit.stale || !!account.bitcoinDepositError);
         } else grouped.set(key, { ...deposit, account: account.id,
-          stale: !!account.bitcoinDepositsStale || !!account.bitcoinDepositError });
+          stale: deposit.stale === undefined
+            ? !!account.bitcoinDepositsStale || !!account.bitcoinDepositError
+            : !!deposit.stale || !!account.bitcoinDepositError });
       }
     }
     return Array.from(grouped.values()).map(row => ({ ...row,

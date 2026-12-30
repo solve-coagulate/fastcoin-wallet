@@ -108,6 +108,7 @@ export class WalletService {
   storeKey = `nanovault-wallet`;
   readonly bitcoinDepositsUpdated$ = new Subject<{ account: string; candidates: any[]; loading: boolean; error: string }>();
   private bitcoinViewPolling = false;
+  private balanceRefreshGeneration = 0;
   private bitcoinView = '';
   private bitcoinLastPollScan = 0;
   private bitcoinDepositScans = new Map<string, Promise<void>>();
@@ -873,9 +874,18 @@ export class WalletService {
       }
       const latestClaims = this.claimedBitcoinDepositTxids.get(cacheKey) || claimed;
       const returned = all.filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
-      const nextDeposits = scanComplete ? returned : Array.from(new Map(
-        [...previous, ...returned].map(candidate => [`${String(candidate.txid).toLowerCase()}:${candidate.vout}`, candidate])
-      ).values()).filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      let nextDeposits: any[];
+      if (scanComplete) {
+        nextDeposits = returned.map(candidate => ({ ...candidate, stale: false }));
+      } else {
+        const merged = new Map<string, any>();
+        previous.forEach(candidate => merged.set(
+          `${String(candidate.txid).toLowerCase()}:${candidate.vout}`, { ...candidate, stale: true }));
+        returned.forEach(candidate => merged.set(
+          `${String(candidate.txid).toLowerCase()}:${candidate.vout}`, { ...candidate, stale: false }));
+        nextDeposits = Array.from(merged.values())
+          .filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      }
       const previousKeys = new Set(previous.map(candidate => `${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       const newlyFound = nextDeposits.filter(candidate => !previousKeys.has(`${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       account.bitcoinDeposits = nextDeposits;
@@ -1030,6 +1040,7 @@ export class WalletService {
     if (this.wallet.updatingBalance) return;
 
     this.wallet.updatingBalance = true;
+    const refreshGeneration = ++this.balanceRefreshGeneration;
     try {
     const fiatPrice = this.price.price.lastPrice;
 
@@ -1188,7 +1199,7 @@ export class WalletService {
     }
     this.informBalanceRefresh();
     } finally {
-      this.wallet.updatingBalance = false;
+      if (this.balanceRefreshGeneration === refreshGeneration) this.wallet.updatingBalance = false;
     }
   }
 
