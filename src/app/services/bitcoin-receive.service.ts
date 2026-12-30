@@ -68,10 +68,21 @@ export class BitcoinReceiveService {
     this.submitting.add(key);
     const operation = this.queue.then(async () => {
       try {
-        if (this.wallet.isLocked() && await this.wallet.requestWalletUnlock() === false) return;
+        const wasLocked = this.wallet.isLocked();
+        if (wasLocked) {
+          if (await this.wallet.requestWalletUnlock() === false) return;
+          // Unlock starts a background deposit refresh and marks cached rows stale.
+          // Wait for it before rechecking, or the claim exits here without feedback.
+          await this.wallet.refreshBitcoinDeposits([deposit.account]);
+        }
         // Unlock replaces signing keys. Resolve both account and deposit again after it.
         const current = this.deposits(deposit.account).find(row => row.txid === deposit.txid);
-        if (!this.canClaim(current)) return;
+        if (!this.canClaim(current)) {
+          this.notifications.sendWarning(current
+            ? 'Bitcoin deposit is no longer ready to receive. Refresh deposits and try again.'
+            : 'Bitcoin deposit is no longer listed for this wallet account. Refresh deposits and try again.');
+          return;
+        }
         const account = this.wallet.getWalletAccount(deposit.account);
         if (!account) return;
         this.claims.attachAccount(account);
