@@ -35,6 +35,7 @@ interface AppSettings {
 @Injectable()
 export class AppSettingsService {
   storeKey = `nanovault-appsettings`;
+  serverSettingsRevision = 0;
 
   settings: AppSettings = {
     language: null,
@@ -123,6 +124,7 @@ export class AppSettingsService {
   }
 
   loadServerSettings() {
+    const previous = this.serverSettingsSnapshot();
     const matchingServerOption = this.serverOptions.find(d => d.value === this.settings.serverName);
 
     if (this.settings.serverName === 'random' || !matchingServerOption) {
@@ -143,6 +145,15 @@ export class AppSettingsService {
         this.settings.serverWS = matchingServerOption.ws;
       }
     }
+    this.bumpServerSettingsRevision(previous);
+  }
+
+  private serverSettingsSnapshot(): string {
+    return JSON.stringify([this.settings.serverName, this.settings.serverAPI, this.settings.serverWS, this.settings.serverAuth]);
+  }
+
+  private bumpServerSettingsRevision(previous: string): void {
+    if (previous !== this.serverSettingsSnapshot()) this.serverSettingsRevision++;
   }
 
   private useFastcoinServer(resetEndpoint: boolean): void {
@@ -172,20 +183,25 @@ export class AppSettingsService {
   }
 
   setAppSetting(key, value) {
+    const previous = this.serverSettingsSnapshot();
     this.settings[key] = value;
+    this.bumpServerSettingsRevision(previous);
     this.saveAppSettings();
   }
 
   setAppSettings(settingsObject) {
+    const previous = this.serverSettingsSnapshot();
     for (const key in settingsObject) {
       if (!settingsObject.hasOwnProperty(key)) continue;
       this.settings[key] = settingsObject[key];
     }
+    this.bumpServerSettingsRevision(previous);
 
     this.saveAppSettings();
   }
 
   clearAppSettings() {
+    const previous = this.serverSettingsSnapshot();
     localStorage.removeItem(this.storeKey);
     this.settings = {
       language: 'en',
@@ -211,6 +227,7 @@ export class AppSettingsService {
       lightModeEnabled: false,
       identiconsStyle: 'nanoidenticons',
     };
+    this.bumpServerSettingsRevision(previous);
   }
 
   // Get the base URL part of the serverAPI, e.g. https://nanovault.io from https://nanovault.io/api/node-api.

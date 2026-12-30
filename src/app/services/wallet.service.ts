@@ -1049,24 +1049,24 @@ export class WalletService {
 
     this.wallet.updatingBalance = true;
     const refreshGeneration = ++this.balanceRefreshGeneration;
-    try {
-    const fiatPrice = this.price.price.lastPrice;
-
     const accountIDs = this.wallet.accounts.map(a => a.id);
     const refreshServerName = this.appSettings.settings.serverName;
     const refreshServerAPI = this.appSettings.settings.serverAPI;
+    const refreshServerRevision = this.appSettings.serverSettingsRevision;
+    const refreshMinimumReceive = this.appSettings.settings.minimumReceive;
     const snapshotStillCurrent = () => refreshServerName === this.appSettings.settings.serverName
       && refreshServerAPI === this.appSettings.settings.serverAPI
+      && refreshServerRevision === this.appSettings.serverSettingsRevision
+      && refreshMinimumReceive === this.appSettings.settings.minimumReceive
       && JSON.stringify(accountIDs) === JSON.stringify(this.wallet.accounts.map(a => a.id));
-    const retryIfSnapshotChanged = async () => {
-      if (snapshotStillCurrent()) return false;
-      this.wallet.updatingBalance = false;
-      await this.reloadBalances();
-      return true;
-    };
+    let retryAfterRefresh = false;
+    try {
+    const fiatPrice = this.price.price.lastPrice;
+
     const accounts = await this.api.accountsBalances(accountIDs);
+    if (!snapshotStillCurrent()) { retryAfterRefresh = true; return; }
     const frontiers = await this.api.accountsFrontiers(accountIDs);
-    if (await retryIfSnapshotChanged()) return;
+    if (!snapshotStillCurrent()) { retryAfterRefresh = true; return; }
     if (!accounts) {
       this.resetBalances();
       this.wallet.balanceInitialized = true;
@@ -1076,14 +1076,14 @@ export class WalletService {
       sum.plus(accounts.balances[accountID]?.pending || 0), new BigNumber(0));
     let pending;
     if (walletPendingInclUnconfirmed.gt(0)) {
-      if (this.appSettings.settings.minimumReceive) {
-        const minAmount = this.util.nano.mnanoToRaw(this.appSettings.settings.minimumReceive);
+      if (refreshMinimumReceive) {
+        const minAmount = this.util.nano.mnanoToRaw(refreshMinimumReceive);
         pending = await this.api.accountsPendingLimitSorted(accountIDs, minAmount.toString(10));
       } else {
         pending = await this.api.accountsPendingSorted(accountIDs);
       }
     }
-    if (await retryIfSnapshotChanged()) return;
+    if (!snapshotStillCurrent()) { retryAfterRefresh = true; return; }
     this.wallet.accounts.forEach(account => {
       account.pending = new BigNumber(0);
       account.pendingRaw = new BigNumber(0);
@@ -1223,8 +1223,14 @@ export class WalletService {
       await this.processPendingBlocks();
     }
     this.informBalanceRefresh();
+    } catch (error) {
+      if (!snapshotStillCurrent()) retryAfterRefresh = true;
+      else throw error;
     } finally {
-      if (this.balanceRefreshGeneration === refreshGeneration) this.wallet.updatingBalance = false;
+      if (this.balanceRefreshGeneration === refreshGeneration) {
+        this.wallet.updatingBalance = false;
+        if (retryAfterRefresh) await this.reloadBalances();
+      }
     }
   }
 
