@@ -255,7 +255,7 @@ describe('WalletService', () => {
     Object.assign(wallet, {
       fastcoinNode: { config: { bitcoinNetwork: 'testnet4', networkId: 'b'.repeat(64), requiredConfirmations: 6 } },
       fastcoinElectrum: { candidates },
-      util: { account: { getAccountPublicKey: () => new Uint8Array(32) }, uint8: { toHex: () => 'a'.repeat(64) } },
+      util: { account: { getAccountPublicKey: () => 'a'.repeat(64) } },
       wallet: { accounts: [account] },
       claimedBitcoinDepositTxids: new Map(),
       bitcoinDepositScans: new Map(), bitcoinDepositRescanRequested: new Set(), bitcoinDepositClaimVersions: new Map(),

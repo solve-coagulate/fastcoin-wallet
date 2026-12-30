@@ -834,7 +834,7 @@ export class WalletService {
         if (seenCursors.has(cursorKey)) throw new Error('Bitcoin deposit history cursor repeated');
         seenCursors.add(cursorKey);
         if (++pages > 256) throw new Error('Reached the bounded Bitcoin history scan limit');
-        const publicKey = this.util.uint8.toHex(this.util.account.getAccountPublicKey(account.id));
+        const publicKey = this.util.account.getAccountPublicKey(account.id);
         const result = await this.fastcoinElectrum.candidates(publicKey, cursor, this.fastcoinNode.config.bitcoinNetwork,
           this.fastcoinNode.config.requiredConfirmations);
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
