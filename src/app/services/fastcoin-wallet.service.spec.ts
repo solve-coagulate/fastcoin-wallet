@@ -42,6 +42,35 @@ describe('FastcoinWalletService', () => {
     expect(service.account.keyPair).toBeNull();
   });
 
+  it('reuses the cached announcement signature while the wallet is locked', async () => {
+    const util = new UtilService();
+    const addresses = new FastcoinAddressService(util);
+    const keyPair = util.account.generateAccountKeyPair(util.hex.toUint8('ab'.repeat(32)), true);
+    const accountID = util.account.getPublicAccountID(keyPair.publicKey);
+    const node: any = {
+      endpoint: 'http://127.0.0.1:45100',
+      config: { networkId: 'test-network' },
+      work: jasmine.createSpy().and.returnValue(Promise.resolve('f'.repeat(16))),
+      announceBitcoinAccount: jasmine.createSpy().and.returnValue(Promise.resolve())
+    };
+    service = new FastcoinWalletService(util, addresses, node);
+    const signatureKey = `fastcoin-bitcoin-announcement-signature-v1:test-network:${util.hex.fromUint8(keyPair.publicKey).toLowerCase()}`;
+    try {
+      await service.announceBitcoinAccount({ id: accountID, keyPair, index: 0 });
+      const unlockedBlock = node.announceBitcoinAccount.calls.mostRecent().args[0];
+      service.clearAccount(true);
+      await service.announceBitcoinAccount({ id: accountID, keyPair: null, index: 0 });
+      const lockedBlock = node.announceBitcoinAccount.calls.mostRecent().args[0];
+      expect(lockedBlock.signature).toBe(unlockedBlock.signature);
+      expect(lockedBlock.work).toBe('f'.repeat(16));
+      expect(node.work).toHaveBeenCalledTimes(2);
+      expect(Array.from(keyPair.secretKey).every(value => value === 0)).toBeTrue();
+    } finally {
+      localStorage.removeItem(signatureKey);
+      service.clearAccount(false);
+    }
+  });
+
   it('clears the attached account when Nault has no selected account', () => {
     service.attachAccount({ id: address, index: 0 });
     expect(service.attachAccount(null)).toBeNull();
@@ -121,7 +150,7 @@ describe('FastcoinWalletService', () => {
       publicKey: util.hex.fromUint8(keyPair.publicKey), keyPair, index: 0 };
     const sign = spyOn(service as any, 'sign').and.returnValue('bb'.repeat(64));
     const candidate = {
-      confirmations: 1008, output_value_satoshis: '1000', fastcoin_network_id: '01'.repeat(32),
+      claimable: true, required_confirmations: 1008, confirmations: 1008, output_value_satoshis: '1000', fastcoin_network_id: '01'.repeat(32),
       bitcoin_genesis: '02'.repeat(32), raw_transaction: '01', txid: '03'.repeat(32), vout: 0,
       bitcoin_header: '04'.repeat(32), bitcoin_height: 1008, transaction_index: 0, merkle_branch: []
     };
@@ -149,7 +178,7 @@ describe('FastcoinWalletService', () => {
     service = new FastcoinWalletService(util, addresses, node);
     service.account = { address: accountAddress, publicKey: accountPublicKey, keyPair, index: 0 };
     const txid = '23'.repeat(32);
-    const candidate = { confirmations: 1008, output_value_satoshis: '1000', txid };
+    const candidate = { claimable: true, required_confirmations: 1008, confirmations: 1008, output_value_satoshis: '1000', txid };
     const hash = spyOn(util.nano, 'hashStateBlock').and.callThrough();
     await service.claim(candidate, { unopened: true, balanceRaw: BigInt(0) }, accountAddress);
     const block = process.calls.mostRecent().args[0];

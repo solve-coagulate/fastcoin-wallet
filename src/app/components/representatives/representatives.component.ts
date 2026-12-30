@@ -311,7 +311,8 @@ export class RepresentativesComponent implements OnInit {
         return false; // Cant find info, update the account
       }
 
-      if (accountInfo.representative.toLowerCase() === nodeRepresentative.toLowerCase()) {
+      const currentRepresentative = String(accountInfo.representative || '').replace(/^fast_/, 'nano_');
+      if (currentRepresentative.toLowerCase() === nodeRepresentative.toLowerCase()) {
         return false; // This account already has this representative, reject it
       }
 
@@ -324,20 +325,29 @@ export class RepresentativesComponent implements OnInit {
     }
 
     // Now loop and change them
+    let changedCount = 0;
     for (const account of accountsNeedingChange) {
       const walletAccount = this.walletService.getWalletAccount(account.id);
       if (!walletAccount) {
         continue; // Unable to find account in the wallet? wat?
       }
+      const displayAccount = account.id.replace(/^nano_/, 'fast_');
 
       try {
         const changed = await this.nanoBlock.generateChange(walletAccount, nodeRepresentative, this.walletService.isLedgerWallet());
         if (!changed) {
-          this.notifications.sendError(`Error changing representative for ${account.id}, please try again`);
+          this.notifications.sendError(`Error changing representative for ${displayAccount}, please try again`);
+        } else {
+          changedCount++;
         }
       } catch (err) {
-        this.notifications.sendError('Error changing representative: ' + err.message);
+        this.notifications.sendError(`Error changing representative for ${displayAccount}: ${err.message}`);
       }
+    }
+
+    if (changedCount === 0) {
+      this.changingRepresentatives = false;
+      return;
     }
 
     // Determine if a recommended rep was selected, if so we save an entry in the rep list
@@ -352,7 +362,7 @@ export class RepresentativesComponent implements OnInit {
     this.changingRepresentatives = false;
     this.selectedRecommendedRep = null;
 
-    this.notifications.sendSuccess(`Successfully updated representatives!`);
+    this.notifications.sendSuccess(`Successfully updated ${changedCount} representative${changedCount === 1 ? '' : 's'}.`);
 
     let useCachedReps = false;
 

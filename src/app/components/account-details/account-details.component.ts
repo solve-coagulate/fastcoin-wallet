@@ -283,6 +283,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     if (!this.manualRefreshAllowed) return;
 
     this.loadAccountDetails();
+    if (this.walletAccount) this.wallet.refreshBitcoinDeposits([this.accountID]);
     if (this.fastcoinWallet) this.fastcoinWallet.refresh();
   }
 
@@ -1117,7 +1118,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const remaining = new BigNumber(from.balance).minus(this.rawAmount);
     const remainingDecimal = remaining.toString(10);
 
-    const representative = from.representative || this.nanoBlock.getInitialRepresentative();
+    const representative = from.representative || this.nanoBlock.getInitialRepresentative(this.accountID);
     const blockData = {
       account: this.accountID.replace('xrb_', 'nano_').toLowerCase(),
       previous: from.frontier,
@@ -1168,7 +1169,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const openEquiv = !toAcct || !toAcct.frontier; // if open block
 
     const previousBlock = toAcct.frontier || this.zeroHash; // set to zeroes if open block
-    const representative = toAcct.representative || this.nanoBlock.getInitialRepresentative();
+    const representative = toAcct.representative || this.nanoBlock.getInitialRepresentative(this.accountID);
 
     const srcBlockInfo = await this.api.blocksInfo([pendingHash]);
     const srcAmount = new BigNumber(srcBlockInfo.blocks[pendingHash].amount);

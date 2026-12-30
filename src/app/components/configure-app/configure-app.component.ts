@@ -1,4 +1,3 @@
-import { FastcoinElectrumService } from '../../services/fastcoin-electrum.service';
 import { Component, OnDestroy, OnInit, Renderer2 } from '@angular/core';
 import {WalletService} from '../../services/wallet.service';
 import {NotificationService} from '../../services/notification.service';
@@ -165,7 +164,6 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
   serverAPIUpdated = null;
   serverWS = null;
   serverAuth = null;
-  bitcoinElectrumAPI = null;
   bitcoinNetwork: 'mainnet'|'regtest'|'testnet4' = 'regtest';
   bitcoinDiagnostics: any = null;
   bitcoinDiagnosticsError = '';
@@ -211,7 +209,6 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
     this.serverAPIUpdated = this.serverAPI;
     this.serverWS = settings.serverWS;
     this.serverAuth = settings.serverAuth;
-    this.bitcoinElectrumAPI = settings.bitcoinElectrumAPI;
     this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
     this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
     this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
@@ -222,11 +219,11 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
   }
 
   async refreshBitcoinDiagnostics(): Promise<void> {
-    if (this.bitcoinDiagnosticsLoading || !this.bitcoinElectrumAPI) return;
+    if (this.bitcoinDiagnosticsLoading) return;
     this.bitcoinDiagnosticsLoading = true;
     this.bitcoinDiagnosticsError = '';
     try {
-      this.bitcoinDiagnostics = await this.fastcoinNode.bitcoinStatus(this.bitcoinElectrumAPI);
+      this.bitcoinDiagnostics = await this.fastcoinNode.bitcoinStatus();
     } catch (error) {
       this.bitcoinDiagnosticsError = error.message || 'Bitcoin verifier diagnostics are unavailable';
       this.bitcoinDiagnostics = null;
@@ -318,7 +315,6 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
     this.serverAPIUpdated = this.serverAPI;
     this.serverWS = settings.serverWS;
     this.serverAuth = settings.serverAuth;
-    this.bitcoinElectrumAPI = settings.bitcoinElectrumAPI;
     this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
     this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
     this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
@@ -492,7 +488,6 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
       serverAPI: null,
       serverWS: null,
       serverAuth: null,
-      bitcoinElectrumAPI: this.appSettings.settings.bitcoinElectrumAPI,
     };
 
     // Validate with the URL parser before deriving Fastcoin's websocket URL;
@@ -518,29 +513,14 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
       newSettings.serverAuth = this.serverAuth;
     }
 
-    if (this.selectedServer === 'fastcoin' || this.selectedServer === 'custom') {
-      try {
-        newSettings.bitcoinElectrumAPI = null;
-        if (this.bitcoinElectrumAPI?.trim()) {
-          newSettings.bitcoinElectrumAPI = FastcoinElectrumService.normalizeEndpoint(this.bitcoinElectrumAPI.trim());
-        }
-      } catch (error) {
-        return this.notifications.sendWarning(error.message || 'Invalid Bitcoin Electrum service URL');
-      }
-    }
-
     // The built-in Nault server configuration is the source of truth for the
     // Fastcoin RPC endpoint and its Bitcoin proof network.
     if (this.selectedServer === 'fastcoin' || this.selectedServer === 'custom') {
       try {
-        if (!this.fastcoinRepresentative || !this.fastcoinAddresses.isValid(this.fastcoinRepresentative)) {
+        if (this.fastcoinRepresentative && !this.fastcoinAddresses.isValid(this.fastcoinRepresentative)) {
           return this.notifications.sendWarning('Enter a valid FAST representative address for the Fastcoin node.');
         }
-        const { bitcoinNetwork, networkId, requiredConfirmations } = this.fastcoinNode.config;
-        this.fastcoinNode.saveConfig({ bitcoinNetwork: this.bitcoinNetwork,
-          networkId: this.fastcoinNetworkId, representative: this.fastcoinRepresentative,
-          requiredConfirmations: bitcoinNetwork === this.bitcoinNetwork && networkId === this.fastcoinNetworkId.toLowerCase()
-            ? requiredConfirmations : undefined });
+        this.fastcoinNode.saveConfig({ ...this.fastcoinNode.config, representative: this.fastcoinRepresentative });
       } catch (e) {
         return this.notifications.sendWarning(e.message || 'Invalid Fastcoin node settings');
       }
@@ -548,9 +528,13 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
 
     this.appSettings.setAppSettings(newSettings);
     this.appSettings.loadAppSettings();
-    if (this.selectedServer === 'fastcoin' || (this.selectedServer === 'custom' && newSettings.bitcoinElectrumAPI)) {
+    if (this.selectedServer === 'fastcoin' || this.selectedServer === 'custom') {
       try {
         await this.fastcoinNode.syncNodeProfile();
+        this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
+        this.fastcoinNetworkId = this.fastcoinNode.config.networkId;
+        this.fastcoinRepresentative = this.fastcoinNode.config.representative || '';
+        this.walletService.refreshBitcoinDeposits();
       } catch (error) {
         this.notifications.sendWarning(error.message || 'Unable to read the Fastcoin node profile');
       }
@@ -623,7 +607,6 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
       this.serverAPI = this.appSettings.settings.serverAPI;
       this.serverAPIUpdated = this.serverAPI;
       this.serverWS = this.appSettings.settings.serverWS || this.fastcoinNode.websocketEndpoint();
-      this.bitcoinElectrumAPI = this.appSettings.settings.bitcoinElectrumAPI;
       this.serverAuth = null;
       this.bitcoinNetwork = this.fastcoinNode.config.bitcoinNetwork;
       this.fastcoinNetworkId = this.fastcoinNode.config.networkId;

@@ -6,13 +6,8 @@ import { AppSettingsService } from './app-settings.service';
 const apiEndpoint = 'http://127.0.0.1:45100';
 const electrumEndpoint = 'https://wallet.example/electrum';
 const account = 'nano_1111111111111111111111111111111111111111111111111111hifc8npp';
+const fastAccount = account.replace(/^nano_/, 'fast_');
 const txid = 'ab'.repeat(32);
-const candidateUrl = (offset = 0, output = 0) =>
-  `${electrumEndpoint}/v1/account/${'00'.repeat(32)}/deposits?limit=16&history_offset=${offset}&history_output_offset=${output}`;
-const page = (extra = {}) => JSON.stringify({
-  status: 'ready', bitcoin_network: 'regtest', maturity_confirmations: 1008, view_revision: 'epoch:1',
-  deposits: [], next_history_offset: 0, next_history_output_offset: 0, has_more: false, ...extra
-});
 
 describe('FastcoinNodeService', () => {
   let service: FastcoinNodeService;
@@ -41,58 +36,71 @@ describe('FastcoinNodeService', () => {
     await request;
   }
 
-  it('discovers deposits through Electrum without node authorization or node RPC', async () => {
+  it('discovers deposits through the selected Fastcoin node RPC', async () => {
     await verifyRegtestProfile();
-    localStorage.setItem('nanovault-appsettings', JSON.stringify({ serverAuth: 'Bearer fastcoin-token' }));
     const request = service.candidates(account);
-    const req = http.expectOne(candidateUrl());
-    expect(req.request.method).toBe('GET');
-    expect(req.request.headers.has('Authorization')).toBe(false);
-    req.flush(page());
+    const req = http.expectOne(apiEndpoint);
+    expect(req.request.body).toEqual({ action: 'fastcoin_deposits', account: fastAccount });
+    req.flush(JSON.stringify({ providers_configured: true, history_complete: true, truncated: false,
+      required_confirmations: 1008, bitcoin_tip_height: '1010', deposits: [] }));
     expect(await request).toEqual({ candidates: [], next: { historyOffset: 0, historyOutputOffset: 0 },
-      hasMore: false, requiredConfirmations: 1008, revision: 'epoch:1' });
-    http.expectNone(apiEndpoint);
+      hasMore: false, providersConfigured: true, requiredConfirmations: 1008, revision: '1010:0' });
   });
 
-  it('filters consumed outputs using the ledger without losing other outputs or cursor progress', async () => {
+  it('sends the Fastcoin account prefix when asking the node for work', async () => {
+    const request = service.work(account, txid, '');
+    const req = http.expectOne(apiEndpoint);
+    expect(req.request.body).toEqual({ action: 'work_generate', hash: txid, account: fastAccount });
+    req.flush(JSON.stringify({ work: 'ab'.repeat(8) }));
+    expect(await request).toBe('ab'.repeat(8));
+  });
+
+  it('submits a signed discovery block with Fastcoin account addresses', async () => {
+    const block = { type: 'state', account, representative: account, signature: 'ab'.repeat(64), work: 'ab'.repeat(8) };
+    const request = service.announceBitcoinAccount(block);
+    const req = http.expectOne(apiEndpoint);
+    expect(req.request.body).toEqual({ action: 'process', json_block: true, async: true,
+      block: { ...block, account: fastAccount, representative: fastAccount } });
+    req.flush(JSON.stringify({ started: '1' }));
+    await request;
+    expect(block.account).toBe(account);
+  });
+
+  it('uses node verified output claims and preserves unclaimed outputs', async () => {
     await verifyRegtestProfile();
     const request = service.candidates(account);
-    const output = { txid, output_value_satoshis: 1200, confirmations: 1008, bitcoin_height: 10,
-      verified_inclusion: true, mature: true };
-    http.expectOne(candidateUrl()).flush(page({ deposits: [{ ...output, vout: 0 }, { ...output, vout: 1 }],
-      next_history_offset: 64, next_history_output_offset: 3, has_more: true }));
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const claim = http.expectOne(apiEndpoint);
-    expect(claim.request.body).toEqual({ action: 'fastcoin_claimed_outputs', outputs: [{ txid, vout: 0 }, { txid, vout: 1 }] });
-    claim.flush(JSON.stringify({ claimed: [{ txid: txid.toUpperCase(), vout: '0' }] }));
+    const req = http.expectOne(apiEndpoint);
+    req.flush(JSON.stringify({ providers_configured: true, history_complete: true, truncated: false,
+      required_confirmations: 1008, bitcoin_tip_height: '1010', deposits: [{ txid, height: '10',
+        confirmations: '1008', status: 'verified', claimable: false, outputs: [
+          { vout: '0', satoshis: '1200', fastcoin_raw: '12000000000000000000000000', claimed_by: txid },
+          { vout: '1', satoshis: '1200', fastcoin_raw: '12000000000000000000000000', claimed_by: null }
+        ] }] }));
     const result = await request;
     expect(result.candidates.map(candidate => candidate.vout)).toEqual([1]);
-    expect(result.candidates[0].required_confirmations).toBe(1008);
-    const next = service.candidates(account, result.next);
-    http.expectOne(candidateUrl(64, 3)).flush(page());
-    expect((await next).hasMore).toBeFalse();
+    expect(result.candidates[0]).toEqual(jasmine.objectContaining({ output_value_satoshis: 1200,
+      required_confirmations: 1008, claimable: false, unconfirmed: false }));
   });
 
-  it('keeps syncing history and mismatched network or maturity out of wallet discovery', async () => {
+  it('rejects incomplete history and a node maturity mismatch', async () => {
     await verifyRegtestProfile();
     const syncing = service.candidates(account);
-    http.expectOne(candidateUrl()).flush(page({ status: 'syncing' }));
-    await expectAsync(syncing).toBeRejectedWithError(/history is synchronizing/);
-    const wrongNetwork = service.candidates(account);
-    http.expectOne(candidateUrl()).flush(page({ bitcoin_network: 'testnet4' }));
-    await expectAsync(wrongNetwork).toBeRejectedWithError(/different Bitcoin networks/);
+    http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: false,
+      truncated: true, required_confirmations: 1008, deposits: [] }));
+    await expectAsync(syncing).toBeRejectedWithError(/history is incomplete/);
     const wrongMaturity = service.candidates(account);
-    http.expectOne(candidateUrl()).flush(page({ maturity_confirmations: 6 }));
-    await expectAsync(wrongMaturity).toBeRejectedWithError(/different confirmation thresholds/);
+    http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: true,
+      truncated: false, required_confirmations: 6, deposits: [] }));
+    await expectAsync(wrongMaturity).toBeRejectedWithError(/profile changed/);
   });
 
-  it('reads wallet Bitcoin health from its Electrum endpoint', async () => {
+  it('reads Bitcoin health from the Fastcoin node version response', async () => {
     await verifyRegtestProfile();
     const request = service.bitcoinStatus();
-    http.expectOne(`${electrumEndpoint}/v1/status`).flush(JSON.stringify({ bitcoin_network: 'regtest',
-      maturity_confirmations: 1008, view_revision: 'epoch:2', bitcoin_view_available: true, history_synced: true,
-      verified_header_height: 1010, server_header_height: 1010 }));
-    expect(await request).toEqual({ status: 'synchronized', revision: 'epoch:2', localHeight: 1010, remoteTipHeight: 1010 });
+    http.expectOne(apiEndpoint).flush(JSON.stringify({ bitcoin_network: 'regtest', network_identifier: txid,
+      maturity_confirmations: '1008',
+      bitcoin_spv_source_ready: '1', bitcoin_header_height: '1010' }));
+    expect(await request).toEqual({ status: 'synchronized', revision: 'regtest:1010', localHeight: 1010, remoteTipHeight: null });
   });
 
   it('returns a deferred marker when the node queues a claim for Bitcoin synchronization', async () => {
@@ -125,14 +133,12 @@ describe('FastcoinNodeService', () => {
     await expectAsync(service.candidates(account)).toBeRejectedWithError(/Offline Mode/);
     await expectAsync(service.process({ type: 'state' }, 'open')).toBeRejectedWithError(/Offline Mode/);
     http.expectNone(apiEndpoint);
-    http.expectNone(candidateUrl());
   });
 
-  it('rejects a candidate page claiming more history without advancing its cursor', async () => {
+  it('rejects unsupported continuation cursors', async () => {
     await verifyRegtestProfile();
-    const request = service.candidates(account);
-    http.expectOne(candidateUrl()).flush(page({ has_more: true }));
-    await expectAsync(request).toBeRejectedWithError(/cursor made no progress/);
+    await expectAsync(service.candidates(account, { historyOffset: 1, historyOutputOffset: 0 }))
+      .toBeRejectedWithError(/does not support a continuation cursor/);
   });
 
   it('uses the selected node link as the standard API endpoint', () => {
@@ -194,6 +200,6 @@ describe('FastcoinNodeService', () => {
     await request;
     expect(service.config).toBe(initial);
     await expectAsync(service.candidates(account)).toBeRejectedWithError(/profile is unavailable/);
-    http.expectNone(candidateUrl());
+    http.expectNone(apiEndpoint);
   });
 });

@@ -12,9 +12,10 @@ export class ApiService {
   constructor(private http: HttpClient, private node: NodeService, private appSettings: AppSettingsService,
     private fastcoinNode: FastcoinNodeService) { }
 
-  private async request(action, data, skipError, url = '', validateResponse?, forceEndpoint = false): Promise<any> {
+  private async request(action, data, skipError, url = '', validateResponse?, forceEndpoint = false,
+    forceFastcoinAddressFormat = false, normalizeAddresses = true): Promise<any> {
     data.action = action;
-    data = this.normalizeFastcoinAddresses(data);
+    if (normalizeAddresses) data = this.normalizeFastcoinAddresses(data, forceFastcoinAddressFormat);
     // Fastcoin must never send account reads or blocks to a public Nano RPC.
     // Keep explicit work-server URLs intact. Standard wallet RPC and Fastcoin
     // proof calls share the API URL selected in Nault Server Settings.
@@ -117,38 +118,59 @@ export class ApiService {
     } catch (_) { return true; }
   }
 
-  private normalizeFastcoinAddresses(value: any): any {
-    const fastcoinWire = this.appSettings.settings.serverName === 'fastcoin' || this.fastcoinNode.hasVerifiedNetwork;
+  private normalizeFastcoinAddresses(value: any, forceFastcoinAddressFormat = false): any {
+    const fastcoinWire = forceFastcoinAddressFormat || this.appSettings.settings.serverName === 'fastcoin'
+      || this.fastcoinNode.hasVerifiedNetwork;
     if (typeof value === 'string') return fastcoinWire
       ? value.replace(/^nano_/, 'fast_') : value.replace(/^fast_/, 'nano_');
-    if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item));
+    if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item, forceFastcoinAddressFormat));
     if (value && typeof value === 'object') {
-      Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key]));
+      Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key], forceFastcoinAddressFormat));
     }
     return value;
   }
 
+  /** Keep account-indexed RPC response maps aligned with Nault's internal nano_ IDs. */
+  private normalizeFastcoinAccountMap(map: any): any {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+    const normalized = {};
+    Object.keys(map).forEach(account => {
+      normalized[account.replace(/^fast_/, 'nano_')] = map[account];
+    });
+    return normalized;
+  }
+
   async accountsBalances(accounts: string[]): Promise<{balances: any }> {
-    return await this.request('accounts_balances', { accounts }, false);
+    const response = await this.request('accounts_balances', { accounts }, false);
+    if (response?.balances) response.balances = this.normalizeFastcoinAccountMap(response.balances);
+    return response;
   }
   async accountsFrontiers(accounts: string[]): Promise<{frontiers: any }> {
-    return await this.request('accounts_frontiers', { accounts }, false);
+    const response = await this.request('accounts_frontiers', { accounts }, false);
+    if (response?.frontiers) response.frontiers = this.normalizeFastcoinAccountMap(response.frontiers);
+    return response;
   }
   async accountsPending(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false);
+    const response = await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false);
+    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    return response;
   }
   async accountsPendingLimit(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
+    const response = await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
+    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    return response;
   }
   async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_receivable',
-      { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false
-    );
+    const response = await this.request('accounts_receivable',
+      { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    return response;
   }
   async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    return await this.request('accounts_receivable',
-      { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false
-    );
+    const response = await this.request('accounts_receivable',
+      { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    return response;
   }
   async delegatorsCount(account: string): Promise<{ count: string }> {
     return await this.request('delegators_count', { account }, false);
@@ -200,8 +222,11 @@ export class ApiService {
     if (workServer !== '') {
       return await this.request('work_generate', { hash, difficulty }, true, workServer, validateResponse);
     }
-    // Rust's work_generate takes a decimal RpcU64. Dedicated work servers use hex.
-    difficulty = BigInt('0x' + difficulty).toString();
+    // Rust's work_generate takes a decimal RpcU64. The C++ RPC expects hex.
+    const nodeVendor = this.fastcoinNode.nodeVendor.toLowerCase();
+    if (nodeVendor.includes('rsnano') || nodeVendor.includes('rsfast')) {
+      difficulty = BigInt('0x' + difficulty).toString();
+    }
     if (endpoint !== '') {
       return await this.request('work_generate', { hash, difficulty }, false, endpoint, validateResponse, true);
     }
@@ -211,7 +236,19 @@ export class ApiService {
     return await this.request('active_difficulty', {}, false, endpoint);
   }
   async process(block, subtype: TxType, endpoint = ''): Promise<{ hash: string, error?: string }> {
-    return await this.request('process', { json_block: true, block, watch_work: 'false', subtype: TxType[subtype] }, false, endpoint, undefined, !!endpoint);
+    // Send Fastcoin block addresses with the public fast_ prefix. The node
+    // normalizes them at its RPC boundary before core block deserialization.
+    const blockForRpc = { ...block };
+    const fastcoinWire = !!endpoint || this.appSettings.settings.serverName === 'fastcoin'
+      || this.fastcoinNode.hasVerifiedNetwork;
+    for (const key of ['account', 'representative', 'destination']) {
+      if (typeof blockForRpc[key] === 'string') {
+        blockForRpc[key] = fastcoinWire
+          ? blockForRpc[key].replace(/^nano_/, 'fast_') : blockForRpc[key].replace(/^fast_/, 'nano_');
+      }
+    }
+    return await this.request('process', { json_block: true, block: blockForRpc, watch_work: 'false', subtype: TxType[subtype] },
+      false, endpoint, undefined, !!endpoint, false, false);
   }
   async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
     // use unlimited count if 0

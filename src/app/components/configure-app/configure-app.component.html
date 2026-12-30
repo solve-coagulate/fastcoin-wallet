@@ -281,7 +281,7 @@
               <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
                 <label class="uk-form-label" for="fastcoin-bitcoin-network">Bitcoin proof network</label>
                 <div class="uk-form-controls">
-                  <select id="fastcoin-bitcoin-network" class="uk-select" [(ngModel)]="bitcoinNetwork">
+                  <select id="fastcoin-bitcoin-network" disabled class="uk-select" [(ngModel)]="bitcoinNetwork">
                     <option value="mainnet">Bitcoin mainnet</option>
                     <option value="regtest">Bitcoin regtest</option>
                     <option value="testnet4">Bitcoin testnet4</option>
@@ -291,14 +291,14 @@
               <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
                 <label class="uk-form-label" for="fastcoin-network-id">Fastcoin network ID</label>
                 <div class="uk-form-controls">
-                  <input id="fastcoin-network-id" class="uk-input" [(ngModel)]="fastcoinNetworkId" maxlength="64" placeholder="32-byte hexadecimal ID">
+                  <input id="fastcoin-network-id" readonly class="uk-input" [(ngModel)]="fastcoinNetworkId" maxlength="64" placeholder="32-byte hexadecimal ID">
                 </div>
               </div>
               <div class="uk-margin" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
-                <label class="uk-form-label" for="fastcoin-representative">Node voting representative</label>
+                <label class="uk-form-label" for="fastcoin-representative">Fallback representative</label>
                 <div class="uk-form-controls">
                   <input id="fastcoin-representative" class="uk-input" [(ngModel)]="fastcoinRepresentative" placeholder="fast_…">
-                  <span class="uk-text-meta">Set the FAST account whose delegated weight the node uses to vote. This is required for first receives and claims.</span>
+                  <span class="uk-text-meta">Optional. Without a configured representative, new accounts represent themselves.</span>
                 </div>
               </div>
 
@@ -449,17 +449,10 @@
           </div>
 
           <div class="uk-width-1-1" *ngIf="selectedServer === 'fastcoin' || selectedServer === 'custom'">
-            <div class="uk-form-horizontal uk-margin">
-              <label class="uk-form-label uk-text-right" for="bitcoin-electrum-api">Bitcoin Electrum service</label>
-              <div class="uk-form-controls">
-                <input id="bitcoin-electrum-api" [(ngModel)]="bitcoinElectrumAPI" class="uk-input"
-                  type="url" placeholder="https://example.com/electrum">
-              </div>
-            </div>
             <details class="uk-text-small">
               <summary>Bitcoin verifier diagnostics</summary>
-              <p class="uk-text-meta">Read-only status from the Bitcoin Electrum service.</p>
-              <button class="uk-button uk-button-default uk-button-small" type="button" (click)="refreshBitcoinDiagnostics()" [disabled]="bitcoinDiagnosticsLoading || !bitcoinElectrumAPI">
+              <p class="uk-text-meta">Read-only status from the selected Fastcoin node’s Bitcoin verifier.</p>
+              <button class="uk-button uk-button-default uk-button-small" type="button" (click)="refreshBitcoinDiagnostics()" [disabled]="bitcoinDiagnosticsLoading">
                 {{bitcoinDiagnosticsLoading ? 'Reading…' : 'Refresh diagnostics'}}
               </button>
               <div class="uk-margin-small-top" *ngIf="bitcoinDiagnostics">

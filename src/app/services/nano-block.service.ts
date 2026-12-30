@@ -98,6 +98,9 @@ export class NanoBlockService {
     blockData.work = await this.workPool.getWork(toAcct.frontier, 1);
     this.assertFastcoinEndpoint(endpoint);
     this.notifications.removeNotification('pow');
+    if (typeof blockData.work !== 'string' || !/^[0-9a-fA-F]{16}$/.test(blockData.work)) {
+      throw new Error('Proof of Work was not generated, so the representative change was not submitted');
+    }
 
     const processResponse = await this.api.process(blockData, TxType.change, endpoint || '');
     if (processResponse && processResponse.hash) {
@@ -106,7 +109,7 @@ export class NanoBlockService {
       this.workPool.removeFromCache(toAcct.frontier);
       return processResponse.hash;
     } else {
-      return null;
+      throw new Error(processResponse?.error || 'Node rejected the representative change block without an error message');
     }
   }
 
@@ -280,7 +283,7 @@ export class NanoBlockService {
     const openEquiv = !toAcct || !toAcct.frontier;
 
     const previousBlock = toAcct.frontier || this.zeroHash;
-    const representative = toAcct.representative || this.getInitialRepresentative();
+    const representative = toAcct.representative || this.getInitialRepresentative(walletAccount.id);
 
     this.assertFastcoinEndpoint(endpoint);
     const srcBlockInfo = await this.api.blocksInfo([sourceBlock], endpoint || '');
@@ -513,8 +516,8 @@ export class NanoBlockService {
     this.notifications.removeNotification('ledger-sign');
   }
 
-  getInitialRepresentative(): string {
-    const representative = this.settings.settings.defaultRepresentative || this.fastcoinNode.config.representative;
+  getInitialRepresentative(receivingAccount?: string): string {
+    const representative = this.settings.settings.defaultRepresentative || this.fastcoinNode.config.representative || receivingAccount;
     if (!representative) throw new Error('Configure a Fastcoin node voting representative in Settings → Server Settings before opening an account.');
     return representative.replace(/^fast_/, 'nano_');
   }

@@ -43,13 +43,20 @@ export class BitcoinReceiveService {
   canClaim(deposit: any): boolean {
     const required = Number(deposit && deposit.required_confirmations);
     const confirmations = Number(deposit && deposit.confirmations);
-    return !!deposit && !deposit.stale && !deposit.unconfirmed
+    return this.wallet.wallet.type !== 'ledger' && !!deposit && deposit.claimable === true && !deposit.stale && !deposit.unconfirmed
       && Number.isSafeInteger(required) && required > 0
       && Number.isSafeInteger(confirmations) && confirmations >= required;
   }
   status(deposit: any): string {
+    if (this.wallet.wallet.type === 'ledger') return 'Bitcoin claims are unavailable on Ledger';
     if (deposit.stale) return 'Checking Bitcoin maturity';
-    return this.canClaim(deposit) ? 'Ready to claim' : 'Immature';
+    if (this.canClaim(deposit)) return 'Ready to receive';
+    if (deposit.bitcoinStatus === 'invalid_evidence') return 'Invalid Bitcoin proof';
+    if (deposit.bitcoinStatus === 'headers_not_synced') return 'Syncing Bitcoin headers';
+    if (deposit.bitcoinStatus === 'evidence_unavailable') return 'Waiting for Bitcoin proof';
+    if (deposit.unconfirmed) return 'Waiting for the first confirmation';
+    if (deposit.confirmations < deposit.required_confirmations) return 'Waiting for confirmations';
+    return 'Waiting for node verification';
   }
   isSubmitting(deposit: any): boolean { return this.submitting.has(this.key(deposit)); }
   private key(deposit: any): string { return `${deposit.account}:${deposit.txid}`; }
@@ -69,13 +76,13 @@ export class BitcoinReceiveService {
         if (!account) return;
         this.claims.attachAccount(account);
         const snapshot = await this.claims.snapshot();
-        const representative = snapshot.unopened ? this.blocks.getInitialRepresentative() : '';
+        const representative = snapshot.unopened ? this.blocks.getInitialRepresentative(account.id).replace(/^nano_/, 'fast_') : '';
         const hash = await this.claims.claim(current, snapshot, representative);
         if (hash.startsWith('deferred:')) {
           this.notifications.sendWarning('Claim queued for local Bitcoin verification. Refresh before retrying.');
         } else {
           this.wallet.markBitcoinDepositClaimed(account.id, current.txid);
-          this.notifications.sendSuccess('Successfully claimed FAST!', { identifier: 'success-receive' });
+          this.notifications.sendSuccess('Successfully received FAST!', { identifier: 'success-receive' });
         }
         await this.wallet.reloadBalances();
         await this.wallet.refreshBitcoinDeposits([account.id]);

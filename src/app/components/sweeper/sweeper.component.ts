@@ -416,7 +416,7 @@ export class SweeperComponent implements OnInit {
     let balance = 0; // balance will be 0 if open block
     this.adjustedBalance = balance.toString();
     let previous = null; // previous is null if we create open block
-    this.representative = this.nanoBlock.getInitialRepresentative();
+    this.representative = this.nanoBlock.getInitialRepresentative(address);
     let subType = 'open';
 
     // retrive from RPC

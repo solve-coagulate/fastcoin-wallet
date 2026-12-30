@@ -233,7 +233,7 @@
                   <div class="label">{{ 'general.receive' | transloco }}</div>
                 </div>
                 <div class="uk-width-1-4 uk-text-center label-new">
-                  <span *ngIf="walletService.hasPendingTransactions()" class="uk-badge uk-text-top uk-align-center"><div class="label">{{ 'general.new' | transloco }}</div></span>
+                  <span *ngIf="walletService.hasPendingTransactions() || wallet.bitcoinPending?.gt(0)" class="uk-badge uk-text-top uk-align-center"><div class="label">{{ 'general.new' | transloco }}</div></span>
                 </div>
               </div>
             </a>

@@ -26,7 +26,7 @@ import { TranslocoService } from '@ngneat/transloco';
 
 export class ReceiveComponent implements OnInit, OnDestroy {
   nano = 1000000000000000000000000;
-  accounts = this.walletService.wallet.accounts;
+  get accounts() { return this.walletService.wallet.accounts; }
 
   timeoutIdClearingRecentlyCopiedState: any = null;
   mobileTransactionMenuModal: any = null;
@@ -40,7 +40,10 @@ export class ReceiveComponent implements OnInit, OnDestroy {
   get bitcoinDepositsForSelectedAccount(): any[] {
     return this.bitcoinReceives.deposits(this.pendingAccountModel === '0' ? undefined : this.pendingAccountModel);
   }
-  get bitcoinDepositError(): string { return this.walletService.wallet.bitcoinDepositError || ''; }
+  get fundingAccount() { return this.accounts.find(account => account.id === this.pendingAccountModel); }
+  get bitcoinDepositError(): string {
+    return (this.pendingAccountModel === '0' ? this.walletService.wallet : this.fundingAccount)?.bitcoinDepositError || '';
+  }
   qrCodeUri = null;
   qrCodeImage = null;
   qrAccount = '';
@@ -229,8 +232,15 @@ export class ReceiveComponent implements OnInit, OnDestroy {
     this.pendingBlocks = [];
     this.pendingBlocksForSelectedAccount = [];
     this.loadingIncomingTxList = true;
-    await this.walletService.reloadBalances();
-    this.loadingIncomingTxList = false;
+    try {
+      await Promise.all([
+        this.walletService.reloadBalances(),
+        this.walletService.refreshBitcoinDeposits(this.pendingAccountModel === '0' ? undefined : [this.pendingAccountModel])
+      ]);
+      await this.updatePendingBlocks();
+    } finally {
+      this.loadingIncomingTxList = false;
+    }
   }
 
   async nanoAmountChange() {

@@ -266,7 +266,16 @@ export class PowService {
           work.work = serverWork;
           work.state = workState.success;
         } else {
-          work.state = workState.error;
+          // Server work is preferred for speed. Fall back to local CPU work
+          // using the network minimum already resolved for this job.
+          try {
+            const fallbackMultiplier = this.effectiveMultiplier(Number(queueItem.multiplier));
+            workThreshold = this.util.nano.difficultyFromMultiplier(fallbackMultiplier, queueItem.networkMinimum);
+            work.work = await this.getHashCPUWorker(queueItem.hash, fallbackMultiplier, queueItem.networkMinimum);
+            work.state = workState.success;
+          } catch (state) {
+            work.state = state || workState.error;
+          }
         }
         break;
       case 'clientCPU':

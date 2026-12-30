@@ -6,7 +6,7 @@ describe('BitcoinReceiveService', () => {
   let wallet: any; let claims: any; let notifications: any;
   let deposit: any; let account: any;
   beforeEach(() => {
-    deposit = { txid: 'a'.repeat(64), vout: 0, output_value_satoshis: '100', confirmations: 6, required_confirmations: 6 };
+    deposit = { txid: 'a'.repeat(64), vout: 0, output_value_satoshis: '100', confirmations: 6, required_confirmations: 6, claimable: true };
     account = { id: 'nano_account', bitcoinDeposits: [deposit], keyPair: null };
     wallet = { wallet: { accounts: [account], locked$: new BehaviorSubject(false) }, isLocked: () => false,
       getWalletAccount: () => account, requestWalletUnlock: jasmine.createSpy().and.returnValue(Promise.resolve(true)),
@@ -21,7 +21,7 @@ describe('BitcoinReceiveService', () => {
     for (const change of [{confirmations: 5}, {confirmations: 0, unconfirmed: true}, {required_confirmations: 0}, {required_confirmations: undefined}]) {
       const row = {...service.deposits()[0], ...change};
       expect(service.canClaim(row)).toBe(false);
-      expect(service.status(row)).toBe('Immature');
+      expect(service.status(row)).not.toBe('Ready to receive');
       await service.receive(row);
     }
     expect(wallet.requestWalletUnlock).not.toHaveBeenCalled();
@@ -42,7 +42,7 @@ describe('BitcoinReceiveService', () => {
     await service.receive(service.deposits()[0]);
     expect(wallet.requestWalletUnlock).toHaveBeenCalledTimes(1);
     expect(claims.attachAccount).toHaveBeenCalledWith(unlocked);
-    expect(claims.claim).toHaveBeenCalledWith(jasmine.objectContaining({confirmations: 6}), {unopened: true}, 'nano_rep');
+    expect(claims.claim).toHaveBeenCalledWith(jasmine.objectContaining({confirmations: 6}), {unopened: true}, 'fast_rep');
     expect(wallet.markBitcoinDepositClaimed).toHaveBeenCalledWith('nano_account', deposit.txid);
   });
   it('cancels cleanly when unlock is declined', async () => {

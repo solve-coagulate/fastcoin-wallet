@@ -1,14 +1,20 @@
 <section class="fastcoin-funding" *ngIf="account" aria-label="Fastcoin Bitcoin funding address">
+  <p *ngIf="!node.hasVerifiedNetwork" role="status">Connect to a Fastcoin node to confirm the Bitcoin network before funding.</p>
+  <ng-container *ngIf="node.hasVerifiedNetwork">
   <span class="funding-label">{{fundingNetwork || 'Bitcoin funding'}}</span>
   <span *ngIf="fundingError" role="status">{{fundingError}}</span>
   <span *ngIf="!fundingAddress && !fundingError">Loading address…</span>
   <p class="funding-warning" *ngIf="fundingAddress">
     {{fundingNetwork === 'Bitcoin mainnet' ? 'Bitcoin mainnet uses real BTC.' : 'Use test coins on ' + fundingNetwork + ' only.'}}
     Sending to this address burns the coins permanently. They cannot be withdrawn or refunded.
-    Eligible deposits can be claimed by <code class="funding-address">{{fundingAccount}}</code>.
+    After the node verifies the deposit, choose Receive under Incoming Transactions for <code class="funding-address">{{fundingAccount}}</code>.
   </p>
   <code class="funding-address" *ngIf="fundingAddress">{{fundingAddress}}</code>
-  <button class="uk-button uk-button-default uk-button-small" *ngIf="fundingAddress" ngxClipboard [cbContent]="fundingAddress" (cbOnSuccess)="notice = 'Bitcoin address copied'">Copy</button>
+  <button class="uk-button uk-button-default uk-button-small" *ngIf="fundingAddress" ngxClipboard [cbContent]="fundingAddress" (cbOnSuccess)="notice = 'Bitcoin address copied'">Copy Bitcoin address</button>
+  <button class="uk-button uk-button-primary uk-button-small uk-margin-small-left" *ngIf="fundingAddress && canCheckDeposits" type="button" [disabled]="checkingDeposits" (click)="checkBitcoinDeposits()">{{checkingDeposits ? 'Checking…' : 'Check Bitcoin deposits'}}</button>
+  <span role="status">{{notice}}</span>
+  <p class="uk-text-small" role="status" *ngIf="depositCheckStatus">{{depositCheckStatus}}</p>
   <button class="uk-button uk-button-default uk-button-small" *ngIf="fundingQr" type="button" (click)="showFundingQr = !showFundingQr">{{showFundingQr ? 'Hide QR' : 'QR'}}</button>
   <img class="funding-qr" *ngIf="showFundingQr && fundingQr" [src]="fundingQr" alt="QR code for Bitcoin funding address">
+  </ng-container>
 </section>

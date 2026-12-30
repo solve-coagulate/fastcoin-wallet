@@ -7,6 +7,6 @@
   border-bottom: 1px solid #e5e5e5;
 }
 .funding-label { color: #777; font-size: 0.875rem; }
-.funding-address { overflow-wrap: anywhere; word-break: break-word; }
-.funding-warning { flex-basis: 100%; margin: 0; }
+.funding-address { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+.funding-warning { min-width: 0; flex-basis: 100%; margin: 0; }
 .funding-qr { width: 128px; height: 128px; }

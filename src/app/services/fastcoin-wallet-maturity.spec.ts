@@ -8,6 +8,7 @@ describe('FastcoinWalletService immature claims', () => {
     required_confirmations: 1008,
     confirmations: 1,
     unconfirmed: false,
+    claimable: true,
     output_value_satoshis: '1000',
     txid: '03'.repeat(32)
   };
@@ -34,33 +35,25 @@ describe('FastcoinWalletService immature claims', () => {
     return { service, node, accountAddress, addresses };
   }
 
-  it('submits an included claim before Bitcoin maturity', async () => {
+  it('rejects a claim before Bitcoin maturity', async () => {
     const { service, node, accountAddress } = createFixture();
 
     await expectAsync(service.claim({ ...candidate }, { unopened: true, balanceRaw: BigInt(0) }, accountAddress))
-      .toBeResolvedTo('claim-hash');
-
-    const block = node.process.calls.mostRecent().args[0];
-    expect(block.type).toBe('state');
-    expect(block.link).toBe(candidate.txid);
-    expect(block.balance).toBe((BigInt(candidate.output_value_satoshis) * BigInt(10) ** BigInt(22)).toString());
+      .toBeRejectedWithError(/not ready/);
+    expect(node.work).not.toHaveBeenCalled();
+    expect(node.process).not.toHaveBeenCalled();
   });
 
-  it('submits a mempool-only claim at zero confirmations', async () => {
+  it('rejects a mempool-only claim at zero confirmations', async () => {
     const { service, node, accountAddress } = createFixture();
 
     await expectAsync(service.claim({ ...candidate, confirmations: 0, unconfirmed: true }, { unopened: true, balanceRaw: BigInt(0) }, accountAddress))
-      .toBeResolvedTo('claim-hash');
-
-    const block = node.process.calls.mostRecent().args[0];
-    expect(block.type).toBe('state');
-    expect(block.link).toBe(candidate.txid);
-    expect(block.balance).toBe((BigInt(candidate.output_value_satoshis) * BigInt(10) ** BigInt(22)).toString());
-    expect(node.work).toHaveBeenCalled();
-    expect(node.process.calls.mostRecent().args[1]).toBe('open');
+      .toBeRejectedWithError(/not ready/);
+    expect(node.work).not.toHaveBeenCalled();
+    expect(node.process).not.toHaveBeenCalled();
   });
 
-  it('submits a mempool-only claim as a normal receive for an existing account', async () => {
+  it('rejects a mempool-only claim for an existing account', async () => {
     const { service, node, accountAddress, addresses } = createFixture();
     const frontier = '11'.repeat(32);
     const representativePublicKey = '22'.repeat(32);
@@ -74,15 +67,8 @@ describe('FastcoinWalletService immature claims', () => {
     spyOn(service as any, 'validateCurrentFrontier').and.returnValue(Promise.resolve());
 
     await expectAsync(service.claim({ ...candidate, confirmations: 0, unconfirmed: true }, snapshot, accountAddress))
-      .toBeResolvedTo('claim-hash');
-
-    const block = node.process.calls.mostRecent().args[0];
-    expect(block.type).toBe('state');
-    expect(block.previous).toBe(frontier);
-    expect(block.representative).toBe(addresses.toTransport(representativePublicKey));
-    expect(block.balance).toBe((currentBalance + BigInt(candidate.output_value_satoshis) * BigInt(10) ** BigInt(22)).toString());
-    expect(block.link).toBe(candidate.txid);
-    expect(node.work.calls.mostRecent().args[2]).toBe(frontier);
-    expect(node.process.calls.mostRecent().args[1]).toBe('receive');
+      .toBeRejectedWithError(/not ready/);
+    expect(node.work).not.toHaveBeenCalled();
+    expect(node.process).not.toHaveBeenCalled();
   });
 });

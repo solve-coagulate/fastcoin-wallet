@@ -119,7 +119,7 @@ export class AppComponent implements OnInit {
     }
 
     if (this.settings.settings.serverName === 'fastcoin'
-        || (this.settings.settings.serverName === 'custom' && this.settings.settings.bitcoinElectrumAPI)) {
+        || this.settings.settings.serverName === 'custom') {
       try {
         await this.fastcoinNode.syncNodeProfile(nodeLinkApplied);
       } catch (error) {

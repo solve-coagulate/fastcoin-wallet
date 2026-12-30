@@ -150,8 +150,14 @@ export class AppSettingsService {
   private useFastcoinServer(resetEndpoint: boolean): void {
     const endpoint = environment.fastcoinNodeApi;
     this.settings.serverName = 'fastcoin';
-    if (resetEndpoint || !this.settings.serverAPI) this.settings.serverAPI = endpoint;
-    if (resetEndpoint || !this.settings.serverWS) this.settings.serverWS = environment.fastcoinNodeWs;
+    // Migrate the previous local RPC defaults when switching the built-in
+    // Fastcoin profile to the C++ testnet node's published ports.
+    if (resetEndpoint || !this.settings.serverAPI || this.settings.serverAPI === 'http://[::1]:45100') {
+      this.settings.serverAPI = endpoint;
+    }
+    if (resetEndpoint || !this.settings.serverWS || this.settings.serverWS === 'ws://[::1]:45101') {
+      this.settings.serverWS = environment.fastcoinNodeWs;
+    }
   }
 
   saveAppSettings() {

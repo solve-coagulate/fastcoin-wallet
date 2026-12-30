@@ -3,8 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { timeout } from 'rxjs/operators';
 import { Subject } from 'rxjs';
 import { AppSettingsService } from './app-settings.service';
-import { derivePublicKey } from 'nanocurrency';
-import { FastcoinBitcoinNetwork, FastcoinCandidateCursor, FastcoinCandidatePage, FastcoinElectrumService } from './fastcoin-electrum.service';
+import { FastcoinBitcoinNetwork, FastcoinCandidateCursor, FastcoinCandidatePage } from './fastcoin-electrum.service';
 import { environment } from '../../environments/environment';
 
 export { FastcoinBitcoinNetwork } from './fastcoin-electrum.service';
@@ -14,6 +13,10 @@ export interface FastcoinConfig {
   networkId: string;
   representative?: string;
   requiredConfirmations?: number;
+}
+
+export interface FastcoinDepositPage extends FastcoinCandidatePage {
+  providersConfigured: boolean;
 }
 
 @Injectable()
@@ -30,8 +33,9 @@ export class FastcoinNodeService {
   };
   config: FastcoinConfig = this.loadConfig();
   private profileRequest = 0;
+  nodeVendor = '';
   private verifiedProfile?: { endpoint: string; config: FastcoinConfig };
-  constructor(private http: HttpClient, private appSettings: AppSettingsService, private electrum: FastcoinElectrumService) {}
+  constructor(private http: HttpClient, private appSettings: AppSettingsService) {}
 
   get endpoint(): string { return this.appSettings.settings.serverAPI || environment.fastcoinNodeApi; }
 
@@ -125,7 +129,7 @@ export class FastcoinNodeService {
   }
 
   async accountInfo(account: string, endpoint = this.endpoint): Promise<any> {
-    const data = await this.post({ action: 'account_info', account, pending: true, representative: true, weight: true }, endpoint);
+    const data = await this.post({ action: 'account_info', account, receivable: true, representative: true, weight: true }, endpoint);
     if (data.error) {
       if (/account not found/i.test(data.error)) return { unopened: true, balance: '0', frontier: null, representative: null };
       throw new Error(data.error);
@@ -144,12 +148,31 @@ export class FastcoinNodeService {
     if (!contents || typeof contents !== 'object' || Array.isArray(contents)) throw new Error('Node returned invalid frontier block data');
     return { ...entry, contents };
   }
-  get bitcoinElectrumEndpoint(): string { return this.electrum.endpoint; }
-
-  async bitcoinStatus(endpoint = this.electrum.endpoint) {
+  async bitcoinStatus() {
     if (!this.currentProfile()) await this.syncNodeProfile();
     const profile = this.requireCurrentProfile();
-    return this.electrum.status(profile.config.bitcoinNetwork, profile.config.requiredConfirmations, endpoint);
+    const data = await this.post({ action: 'version' }, this.endpoint, 5000);
+    if (data.error) throw new Error(data.error);
+    const network = data.bitcoin_network;
+    const confirmations = Number(data.maturity_confirmations);
+    const height = data.bitcoin_header_height;
+    if (!['mainnet', 'regtest', 'testnet4'].includes(network)
+      || !Number.isSafeInteger(confirmations) || confirmations < 1 || confirmations > 1_000_000
+      || network !== profile.config.bitcoinNetwork || confirmations !== profile.config.requiredConfirmations
+      || this.currentProfile() !== profile || data.network_identifier?.toLowerCase() !== profile.config.networkId
+      || (height !== 'unknown' && !/^\d+$/.test(String(height)))) {
+      throw new Error('Node returned invalid Bitcoin status');
+    }
+    const sourceReady = data.bitcoin_spv_source_ready === '1';
+    const localHeight = height === 'unknown' ? null : this.uint(height, 0xffffffff);
+    return { revision: `${network}:${height || 'unknown'}`,
+      status: sourceReady && height !== 'unknown' ? 'synchronized' : 'syncing',
+      localHeight,
+      remoteTipHeight: null };
+  }
+
+  get hasVerifiedNetwork(): boolean {
+    return this.appSettings.settings.serverName !== 'offline' && !!this.currentProfile();
   }
 
   private currentProfile() {
@@ -164,18 +187,24 @@ export class FastcoinNodeService {
     return profile;
   }
 
-  /** Adopt the chain settings and voting representative from the Fastcoin ledger endpoint. */
+  /** Adopt the chain settings and optional representative from the Fastcoin ledger endpoint. */
   async syncNodeProfile(setDefaultRepresentative = false): Promise<void> {
     const endpoint = this.endpoint;
     const request = ++this.profileRequest;
     const data = await this.post({ action: 'version' }, endpoint, 5000);
     if (request !== this.profileRequest || endpoint !== this.endpoint) return;
     if (data.error) throw new Error(data.error);
+    this.nodeVendor = String(data.node_vendor || '');
     const confirmations = Number(data.maturity_confirmations);
     if (!Number.isSafeInteger(confirmations) || confirmations < 1 || confirmations > 1_000_000) {
       throw new Error('Node returned an invalid Bitcoin confirmation threshold');
     }
-    const representative = (data.node_representative || '').replace(/^nano_/, 'fast_');
+    // The Rust Fastcoin version response does not expose a node representative.
+    // Keep the wallet's existing choice when the optional field is absent.
+    const configuredRepresentative = this.config.representative
+      || (this.appSettings.settings.defaultRepresentative || '').replace(/^nano_/, 'fast_');
+    const representative = typeof data.node_representative === 'string'
+      ? data.node_representative.replace(/^nano_/, 'fast_') : configuredRepresentative;
     this.saveConfig({ bitcoinNetwork: data.bitcoin_network, networkId: data.network_identifier,
       representative, requiredConfirmations: confirmations });
     this.verifiedProfile = { endpoint, config: this.config };
@@ -185,30 +214,65 @@ export class FastcoinNodeService {
     this.profileUpdated.next();
   }
 
-  async candidates(account: string, cursor: FastcoinCandidateCursor = { historyOffset: 0, historyOutputOffset: 0 }): Promise<FastcoinCandidatePage> {
+  async candidates(account: string, cursor: FastcoinCandidateCursor = { historyOffset: 0, historyOutputOffset: 0 }): Promise<FastcoinDepositPage> {
+    if (this.appSettings.settings.serverName === 'offline') throw new Error('Fastcoin RPC is unavailable while Offline Mode is enabled');
     const profile = this.requireCurrentProfile();
     const { endpoint, config: { bitcoinNetwork, requiredConfirmations } } = profile;
-    const page = await this.electrum.candidates(derivePublicKey(account.replace(/^fast_/, 'nano_')),
-      cursor, bitcoinNetwork, requiredConfirmations);
-    if (this.currentProfile() !== profile) throw new Error('Fastcoin node profile changed during discovery');
-    if (!page.candidates.length) return page;
-    const outputs = page.candidates.map(({ txid, vout }) => ({ txid, vout }));
-    const response = await this.post({ action: 'fastcoin_claimed_outputs', outputs }, endpoint);
+    if (cursor.historyOffset !== 0 || cursor.historyOutputOffset !== 0) {
+      throw new Error('Fastcoin node deposit discovery does not support a continuation cursor');
+    }
+    const response = await this.post({ action: 'fastcoin_deposits', account: account.replace(/^nano_/, 'fast_') }, endpoint);
     if (this.currentProfile() !== profile) throw new Error('Fastcoin node profile changed during discovery');
     if (response.error) throw new Error(response.error);
-    const claims = response.claimed === '' ? [] : response.claimed;
-    if (!Array.isArray(claims) || claims.length > outputs.length) throw new Error('Node returned an invalid claimed output list');
-    const keys = new Set(outputs.map(({ txid, vout }) => `${txid}:${vout}`));
-    const consumed = new Set<string>();
-    for (const claim of claims) {
-      const key = claim && `${String(claim.txid).toLowerCase()}:${claim.vout}`;
-      if (!keys.has(key) || consumed.has(key)) throw new Error('Node returned an invalid claimed output');
-      consumed.add(key);
+    const cppResponse = Object.prototype.hasOwnProperty.call(response, 'providers_available');
+    const providersConfigured = this.boolean(cppResponse ? response.providers_available : response.providers_configured);
+    if (cppResponse && !this.boolean(response.local_scan_complete)) {
+      throw new Error('Fastcoin node Bitcoin deposit history is incomplete');
     }
-    return { ...page, candidates: page.candidates.filter(({ txid, vout }) => !consumed.has(`${txid}:${vout}`)) };
+    if (providersConfigured && !cppResponse && (!this.boolean(response.history_complete) || this.boolean(response.truncated))) {
+      throw new Error('Fastcoin node Bitcoin deposit history is incomplete');
+    }
+    if (!Array.isArray(response.deposits)) throw new Error('Node returned an invalid Bitcoin deposit list');
+    const requiredValue = cppResponse ? requiredConfirmations : response.required_confirmations;
+    const required = requiredValue == null && !providersConfigured ? requiredConfirmations :
+      cppResponse ? requiredConfirmations : this.uint(requiredValue, 1_000_000, 1);
+    if (required !== requiredConfirmations || response.bitcoin_network && response.bitcoin_network !== bitcoinNetwork) {
+      throw new Error('Fastcoin node Bitcoin profile changed during discovery');
+    }
+    const candidates = [];
+    const transactions = new Set<string>();
+    for (const deposit of response.deposits) {
+      if (!deposit || typeof deposit.txid !== 'string' || !/^[0-9a-f]{64}$/i.test(deposit.txid)
+        || !Array.isArray(deposit.outputs)) throw new Error('Node returned an invalid Bitcoin deposit');
+      const txid = deposit.txid.toLowerCase();
+      if (transactions.has(txid)) throw new Error('Node returned a duplicate Bitcoin transaction');
+      transactions.add(txid);
+      const confirmations = this.uint(deposit.confirmations ?? 0, 0xffffffff);
+      const indices = new Set<number>();
+      const consumed = deposit.outputs.some(output => cppResponse ? this.boolean(output?.claimed) : output?.claimed_by != null);
+      for (const output of deposit.outputs) {
+        const vout = this.uint(output?.vout, 0xffffffff);
+        if (indices.has(vout)) throw new Error('Node returned a duplicate Bitcoin output');
+        indices.add(vout);
+        if (cppResponse ? this.boolean(output.claimed) : output.claimed_by != null) continue;
+        const value = this.uint(output.satoshis, 2_100_000_000_000_000, 1);
+        const claimable = cppResponse ? this.boolean(deposit.claim_eligible) : this.boolean(deposit.claimable) && deposit.status === 'verified';
+        const bitcoinStatus = cppResponse
+          ? (!this.boolean(deposit.proof_verified) ? 'evidence_unavailable' : claimable ? 'verified' : 'immature')
+          : deposit.status;
+        candidates.push({ txid, txid_display: txid, vout, bitcoinStatus, output_value_satoshis: value, confirmations,
+          bitcoin_height: (cppResponse ? deposit.provider_height : deposit.height) == null ? 0
+            : this.uint(cppResponse ? deposit.provider_height : deposit.height, 0xffffffff),
+          required_confirmations: required, unconfirmed: confirmations === 0,
+          claimable: !consumed && confirmations >= required && claimable });
+      }
+    }
+    return { candidates, providersConfigured, next: { historyOffset: 0, historyOutputOffset: 0 }, hasMore: false,
+      requiredConfirmations: required,
+      revision: `${response.bitcoin_tip_height || response.provider_scan_complete || response.local_scan_complete || 'unknown'}:${candidates.length}` };
   }
   async work(account: string, publicKey: string, previous: string, endpoint = this.endpoint): Promise<string> {
-    const data = await this.post({ action: 'work_generate', hash: previous || publicKey, account }, endpoint);
+    const data = await this.post({ action: 'work_generate', hash: previous || publicKey, account: account.replace(/^nano_/, 'fast_') }, endpoint);
     if (data.error) throw new Error(data.error);
     if (!/^[0-9a-fA-F]{16}$/.test(data.work || '')) throw new Error('Node returned invalid work');
     return data.work.toLowerCase();
@@ -216,8 +280,17 @@ export class FastcoinNodeService {
   async process(block: any, subtype: 'send'|'receive'|'open', endpoint = this.endpoint): Promise<string> {
     return this.submission(await this.post({ action: 'process', json_block: true, subtype, block }, endpoint));
   }
+  async announceBitcoinAccount(block: any, endpoint = this.endpoint): Promise<void> {
+    const rpcBlock = { ...block, account: block.account.replace(/^nano_/, 'fast_'),
+      representative: block.representative.replace(/^nano_/, 'fast_') };
+    const data = await this.post({ action: 'process', json_block: true, async: true, block: rpcBlock }, endpoint);
+    if (data.error) throw new Error(data.error);
+    if (data.started !== true && data.started !== '1' && data.started !== 'true') {
+      throw new Error('Fastcoin node did not start Bitcoin account discovery');
+    }
+  }
   async pending(account: string): Promise<any[]> {
-    const data = await this.post({ action: 'pending', account, count: 32, source: true });
+    const data = await this.post({ action: 'receivable', account, count: 32, source: true });
     if (data.error) throw new Error(data.error);
     if (!data.blocks || data.blocks === '') return [];
     if (typeof data.blocks !== 'object' || Array.isArray(data.blocks) || Object.keys(data.blocks).length > 32) throw new Error('Node returned an invalid pending list');
@@ -228,6 +301,11 @@ export class FastcoinNodeService {
     if (!/^[0-9a-fA-F]{64}$/.test(data.hash || '')) throw new Error('Node returned an invalid block hash');
     const hash = data.hash.toLowerCase();
     return data.status === 'fastcoin_deferred' ? `deferred:${hash}` : hash;
+  }
+  private uint(value: any, max: number, min = 0): number {
+    const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error('Node returned an invalid Bitcoin deposit integer');
+    return n;
   }
   private post(body: any, endpoint = this.endpoint, timeoutMs = 20000): Promise<any> {
     if (this.appSettings.settings.serverName === 'offline') {
@@ -245,5 +323,8 @@ export class FastcoinNodeService {
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Node returned a malformed JSON response');
       return data;
     });
+  }
+  private boolean(value: any): boolean {
+    return value === true || value === 'true' || value === '1';
   }
 }

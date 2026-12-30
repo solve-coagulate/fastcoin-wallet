@@ -8,6 +8,7 @@ import { ApiService } from './api.service';
 import { AppSettingsService } from './app-settings.service';
 import { BitcoinReceiveService } from './bitcoin-receive.service';
 import { FastcoinNodeService } from './fastcoin-node.service';
+import { FastcoinWalletService } from './fastcoin-wallet.service';
 import { LedgerService } from './ledger.service';
 import { NanoBlockService } from './nano-block.service';
 import { NotificationService } from './notification.service';
@@ -23,7 +24,7 @@ describe('WalletService', () => {
       providers: [WalletService,
         { provide: AddressBookService, useValue: { addressBook$: EMPTY } },
         { provide: WebsocketService, useValue: { connected$: EMPTY, newTransactions$: EMPTY } },
-        ...[ApiService, AppSettingsService, FastcoinNodeService, LedgerService, NanoBlockService, NoPaddingZerosPipe,
+        ...[ApiService, AppSettingsService, FastcoinNodeService, FastcoinWalletService, LedgerService, NanoBlockService, NoPaddingZerosPipe,
           NotificationService, PriceService, UtilService, WorkPoolService].map(provide => ({ provide, useValue: {} }))]
     });
   });
@@ -36,7 +37,7 @@ describe('WalletService', () => {
     const account = 'nano_' + 'a'.repeat(60);
     const config = { bitcoinNetwork: 'testnet4', networkId: 'b'.repeat(64) };
     const deposit = { txid: 'c'.repeat(64), vout: 0, output_value_satoshis: '9000' };
-    const cacheKey = `fastcoin-bitcoin-deposits:direct-key-v2:${JSON.stringify([config.bitcoinNetwork, config.networkId, null, null, null])}:${account}`;
+    const cacheKey = `fastcoin-bitcoin-deposits:direct-key-v2:${JSON.stringify([config.bitcoinNetwork, config.networkId, null, null])}:${account}`;
     localStorage.setItem(cacheKey, JSON.stringify([deposit]));
 
     const service: any = Object.create(WalletService.prototype);
@@ -60,7 +61,7 @@ describe('WalletService', () => {
   it('clears claimed Bitcoin deposits from the wallet totals and cache', () => {
     const accountID = 'nano_' + 'a'.repeat(60);
     const config = { bitcoinNetwork: 'testnet4', networkId: 'b'.repeat(64) };
-    const cacheKey = `fastcoin-bitcoin-deposits:direct-key-v2:${JSON.stringify([config.bitcoinNetwork, config.networkId, null, null, null])}:${accountID}`;
+    const cacheKey = `fastcoin-bitcoin-deposits:direct-key-v2:${JSON.stringify([config.bitcoinNetwork, config.networkId, null, null])}:${accountID}`;
     const account = { id: accountID, bitcoinDeposits: [{ txid: 'c'.repeat(64), vout: 0 }], bitcoinPending: new BigNumber('0.00009') };
     localStorage.setItem(cacheKey, JSON.stringify(account.bitcoinDeposits));
     const service: any = Object.create(WalletService.prototype);
@@ -75,6 +76,124 @@ describe('WalletService', () => {
     expect(service.wallet.bitcoinPending.toString()).toBe('0');
     expect(localStorage.getItem(cacheKey)).toBe('[]');
     localStorage.removeItem(cacheKey);
+  });
+
+  it('requests P2P discovery only when the user starts a Bitcoin deposit search', async () => {
+    const account: any = { id: 'nano_' + 'a'.repeat(60), frontier: null, bitcoinDeposits: [], bitcoinDepositError: '',
+      keyPair: { secretKey: new Uint8Array(32) } };
+    const announceBitcoinAccount = jasmine.createSpy('announceBitcoinAccount').and.resolveTo();
+    const service: any = Object.create(WalletService.prototype);
+    Object.assign(service, {
+      wallet: { type: 'seed', accounts: [account], locked: false },
+      fastcoinWallet: { announceBitcoinAccount, clearAccount: jasmine.createSpy('clearAccount') },
+      fastcoinNode: { config: {}, accountInfo: jasmine.createSpy().and.resolveTo({ unopened: true }) },
+      refreshBitcoinDeposits: jasmine.createSpy('refreshBitcoinDeposits').and.callFake(async () => {
+        account.bitcoinDeposits = [{ txid: 'c'.repeat(64), vout: 1 }];
+      })
+    });
+
+    await service.searchBitcoinDeposits(account.id);
+
+    expect(announceBitcoinAccount).toHaveBeenCalledWith(account);
+    expect(service.refreshBitcoinDeposits).toHaveBeenCalledWith([account.id]);
+  });
+
+  it('asks to unlock before signing discovery when the node says the account is unopened', async () => {
+    const account: any = { id: 'nano_' + 'a'.repeat(60), frontier: 'b'.repeat(64), bitcoinDeposits: [{}], bitcoinDepositError: '' };
+    const announceBitcoinAccount = jasmine.createSpy('announceBitcoinAccount').and.resolveTo();
+    const service: any = Object.create(WalletService.prototype);
+    const onStatus = jasmine.createSpy('onStatus');
+    Object.assign(service, {
+      wallet: { type: 'seed', accounts: [account], locked: true },
+      requestWalletUnlock: jasmine.createSpy('requestWalletUnlock').and.callFake(async () => {
+        account.keyPair = { secretKey: new Uint8Array(32) };
+        service.wallet.locked = false;
+        return true;
+      }),
+      fastcoinWallet: { announceBitcoinAccount, clearAccount: jasmine.createSpy('clearAccount') },
+      fastcoinNode: { config: {}, accountInfo: jasmine.createSpy().and.resolveTo({ unopened: true }) },
+      refreshBitcoinDeposits: jasmine.createSpy('refreshBitcoinDeposits').and.resolveTo()
+    });
+
+    await service.searchBitcoinDeposits(account.id, onStatus);
+
+    expect(service.requestWalletUnlock).toHaveBeenCalled();
+    expect(announceBitcoinAccount).toHaveBeenCalledWith(account);
+    expect(onStatus.calls.allArgs()).toEqual([['unlock'], ['search']]);
+  });
+
+  it('looks up deposits without unlocking when the node already has an open block', async () => {
+    const account = { id: 'nano_' + 'a'.repeat(60), frontier: null, bitcoinDeposits: [{}] };
+    const service: any = Object.create(WalletService.prototype);
+    const onStatus = jasmine.createSpy('onStatus');
+    Object.assign(service, {
+      wallet: { type: 'seed', accounts: [account], locked: true },
+      requestWalletUnlock: jasmine.createSpy('requestWalletUnlock'),
+      fastcoinWallet: { announceBitcoinAccount: jasmine.createSpy('announceBitcoinAccount') },
+      fastcoinNode: { config: {}, endpoint: 'http://node.test',
+        accountInfo: jasmine.createSpy('accountInfo').and.resolveTo({ frontier: 'b'.repeat(64) }) },
+      refreshBitcoinDeposits: jasmine.createSpy('refreshBitcoinDeposits').and.resolveTo()
+    });
+
+    await service.searchBitcoinDeposits(account.id, onStatus);
+
+    expect(service.fastcoinNode.accountInfo).toHaveBeenCalledWith('fast_' + 'a'.repeat(60), 'http://node.test');
+    expect(service.requestWalletUnlock).not.toHaveBeenCalled();
+    expect(service.fastcoinWallet.announceBitcoinAccount).not.toHaveBeenCalled();
+    expect(service.refreshBitcoinDeposits).toHaveBeenCalledWith([account.id]);
+    expect(onStatus).toHaveBeenCalledOnceWith('lookup');
+  });
+
+  it('does not check for discovery or unlock when the account is not in the wallet', async () => {
+    const service: any = Object.create(WalletService.prototype);
+    Object.assign(service, {
+      wallet: { type: 'seed', accounts: [{ id: 'nano_' + 'a'.repeat(60) }], locked: true },
+      requestWalletUnlock: jasmine.createSpy('requestWalletUnlock'),
+      fastcoinWallet: { announceBitcoinAccount: jasmine.createSpy('announceBitcoinAccount') },
+      fastcoinNode: { accountInfo: jasmine.createSpy('accountInfo') }
+    });
+
+    await expectAsync(service.searchBitcoinDeposits('nano_' + 'b'.repeat(60))).toBeRejectedWithError(/select a wallet account/i);
+
+    expect(service.fastcoinNode.accountInfo).not.toHaveBeenCalled();
+    expect(service.requestWalletUnlock).not.toHaveBeenCalled();
+    expect(service.fastcoinWallet.announceBitcoinAccount).not.toHaveBeenCalled();
+  });
+
+  it('does not start P2P discovery when the wallet unlock is cancelled', async () => {
+    const account: any = { id: 'nano_' + 'a'.repeat(60), frontier: null, bitcoinDeposits: [], bitcoinDepositError: '' };
+    const announceBitcoinAccount = jasmine.createSpy('announceBitcoinAccount').and.resolveTo();
+    const service: any = Object.create(WalletService.prototype);
+    Object.assign(service, {
+      wallet: { type: 'seed', accounts: [account], locked: true },
+      requestWalletUnlock: jasmine.createSpy('requestWalletUnlock').and.resolveTo(false),
+      fastcoinWallet: { announceBitcoinAccount, clearAccount: jasmine.createSpy('clearAccount') },
+      fastcoinNode: { config: {}, accountInfo: jasmine.createSpy().and.resolveTo({ unopened: true }) },
+      refreshBitcoinDeposits: jasmine.createSpy('refreshBitcoinDeposits').and.resolveTo()
+    });
+
+    await expectAsync(service.searchBitcoinDeposits(account.id)).toBeRejectedWithError(/cancelled/);
+
+    expect(announceBitcoinAccount).not.toHaveBeenCalled();
+  });
+
+  it('does not request a password if the account changes during lookup', async () => {
+    const account = { id: 'nano_' + 'a'.repeat(60) };
+    const controller = new AbortController();
+    let finishLookup: (state: { unopened: boolean }) => void;
+    const service: any = Object.create(WalletService.prototype);
+    Object.assign(service, {
+      wallet: { type: 'seed', locked: true, accounts: [account] },
+      requestWalletUnlock: jasmine.createSpy('requestWalletUnlock'),
+      fastcoinNode: { config: {}, accountInfo: () => new Promise(resolve => finishLookup = resolve) }
+    });
+
+    const search = service.searchBitcoinDeposits(account.id, undefined, controller.signal);
+    controller.abort();
+    finishLookup({ unopened: true });
+
+    await expectAsync(search).toBeRejectedWithError(/cancelled/);
+    expect(service.requestWalletUnlock).not.toHaveBeenCalled();
   });
 
   it('refreshes a changed Electrum view and keeps deposits marked stale when the service goes offline', async () => {
@@ -112,7 +231,7 @@ describe('WalletService', () => {
   it('keeps the previous rows visible and only enables a mature claim after collecting both pages', async () => {
     const accountID = 'nano_' + 'a'.repeat(60);
     const deposit = { txid: 'c'.repeat(64), vout: 0, output_value_satoshis: 100,
-      confirmations: 8, required_confirmations: 6, unconfirmed: false };
+      confirmations: 8, required_confirmations: 6, unconfirmed: false, claimable: true };
     const previous = { ...deposit, txid: 'd'.repeat(64) };
     const account = { id: accountID, bitcoinDeposits: [previous], bitcoinPending: new BigNumber('0.000001'),
       bitcoinDepositsStale: false, bitcoinDepositError: '', bitcoinDepositScope: '' };
@@ -133,6 +252,7 @@ describe('WalletService', () => {
       fastcoinNode: { config: { bitcoinNetwork: 'testnet4', networkId: 'b'.repeat(64) }, candidates },
       wallet: { accounts: [account] },
       claimedBitcoinDepositTxids: new Map(),
+      notifications: { sendInfo: jasmine.createSpy('sendInfo') },
       bitcoinDepositsUpdated$: { next: jasmine.createSpy('next') }
     });
     account.bitcoinDepositScope = wallet.bitcoinDepositCacheKey(accountID);

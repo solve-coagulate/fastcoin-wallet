@@ -279,12 +279,13 @@
 
     <div class="uk-overflow-hidden">
 
+      <div *ngIf="walletAccount?.bitcoinDepositError" class="uk-alert-warning" role="status">{{walletAccount.bitcoinDepositError}}</div>
       <div class="transactions-list-mobile only-on-small-viewports">
         <div class="rounded-area" *ngFor="let deposit of fastcoinDeposits; trackBy: bitcoinReceives.trackDeposit">
           <div><strong>Bitcoin deposit</strong> <span class="uk-text-muted">· {{deposit.confirmations + ' / ' + deposit.required_confirmations + ' confirmations · ' + bitcoinReceives.status(deposit)}}</span></div>
           <div class="uk-text-success">+{{deposit.fast_amount_display}} FAST</div>
           <code class="uk-text-small">{{deposit.txid_display}}</code>
-          <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Submitting…' : 'Claim FAST'}}</button>
+          <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Receiving…' : 'RECEIVE'}}</button>
         </div>
         <ng-container *ngFor="let transaction of pendingBlocks">
           <app-nano-transaction-mobile
@@ -330,7 +331,7 @@
           <div style="text-align: center;"><span class="uk-margin-right" uk-spinner></span> {{ 'account-details.loading-transactions' | transloco }}</div>
         </div>
         <ng-template #notLoadingTransactionsMobile>
-          <div class="rounded-area interactable" *ngIf="!accountHistory.length && !pendingBlocks.length">
+          <div class="rounded-area interactable" *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length">
             <div style="text-align: center;">{{ 'account-details.no-transactions' | transloco }}</div>
           </div>
           <div class="rounded-area interactable more-results" (click)="loadMore()" *ngIf="accountHistory.length + 1 >= pageSize && pageSize <= maxPageSize">
@@ -359,8 +360,8 @@
           </td>
           <td class="amount-column uk-text-middle uk-text-success">+{{deposit.fast_amount_display}} FAST</td>
           <td class="date-column uk-text-middle">
-            <div>{{bitcoinReceives.status(deposit)}}</div>
-            <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Submitting…' : 'Claim FAST'}}</button>
+
+            <button class="uk-button uk-button-primary uk-button-small" *ngIf="bitcoinReceives.canClaim(deposit)" [disabled]="bitcoinReceives.isSubmitting(deposit)" (click)="bitcoinReceives.receive(deposit)">{{bitcoinReceives.isSubmitting(deposit) ? 'Receiving…' : 'RECEIVE'}}</button>
           </td>
         </tr>
 
@@ -531,7 +532,7 @@
           <td colspan="4" style="text-align: center;"><span class="uk-margin-right" uk-spinner></span> {{ 'account-details.loading-transactions' | transloco }}</td>
         </tr>
         <ng-template #notLoadingTransactions>
-          <tr *ngIf="!accountHistory.length && !pendingBlocks.length">
+          <tr *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length">
             <td colspan="4" style="text-align: center;">{{ 'account-details.no-transactions' | transloco }}</td>
           </tr>
           <tr *ngIf="accountHistory.length + 1 >= pageSize && pageSize <= maxPageSize">

@@ -51,10 +51,14 @@ export class FastcoinWalletService {
 
   async claim(candidate: any, snapshot: any, representativeAddress: string): Promise<string> {
     const account = this.requireSigner();
+    if (!candidate || candidate.claimable !== true) throw new Error('Fastcoin node has not verified this Bitcoin deposit as claimable');
     const endpoint = this.node.endpoint;
     await this.validateCurrentFrontier(account, snapshot, endpoint);
     const confirmations = this.uint(candidate.confirmations, 0xffffffff);
-    if (confirmations > 0 && candidate.unconfirmed) throw new Error('Bitcoin Electrum service returned inconsistent deposit confirmation data');
+    const required = this.uint(candidate.required_confirmations, 1_000_000);
+    if (candidate.stale || candidate.unconfirmed || !required || confirmations < required) {
+      throw new Error('Bitcoin deposit is not ready to receive');
+    }
     const representative = snapshot.unopened
       ? this.addresses.decode(representativeAddress || account.address)
       : snapshot.representativePublicKey;
@@ -78,6 +82,35 @@ export class FastcoinWalletService {
     block.signature = this.sign(this.util.nano.hashStateBlock(block));
     this.assertEndpoint(endpoint);
     return this.node.process(block, snapshot.unopened ? 'open' : 'receive', endpoint);
+  }
+
+  /** Ask Fastcoin peers to look for Bitcoin deposits to an unopened account. */
+  async announceBitcoinAccount(naultAccount: any): Promise<void> {
+    const account = this.attachAccount(naultAccount);
+    if (!account) throw new Error('Select a Fastcoin account to announce');
+    const endpoint = this.node.endpoint;
+    const previous = account.publicKey.toLowerCase();
+    const block: any = {
+      type: 'state', account: this.addresses.toTransport(account.publicKey),
+      previous: FastcoinWalletService.zero, representative: this.addresses.toTransport(FastcoinWalletService.zero),
+      balance: '0', link: FastcoinWalletService.zero, work: FastcoinWalletService.zero.slice(0, 16)
+    };
+    const signatureKey = `fastcoin-bitcoin-announcement-signature-v1:${this.node.config.networkId}:${account.publicKey.toLowerCase()}`;
+    let signature = '';
+    if (account.keyPair && account.keyPair.secretKey) {
+      signature = this.sign(this.util.nano.hashStateBlock(block));
+      try { localStorage.setItem(signatureKey, signature); } catch (_) { /* The in-memory signature still supports this session. */ }
+    } else {
+      try { signature = localStorage.getItem(signatureKey) || ''; } catch (_) { signature = ''; }
+    }
+    if (!/^[0-9a-f]{128}$/.test(signature)) {
+      throw new Error('Unlock the Nault wallet once to authorize Bitcoin peer discovery for this account');
+    }
+    block.signature = signature;
+    const work = await this.node.work(this.addresses.toTransport(account.publicKey), account.publicKey, previous, endpoint);
+    this.assertEndpoint(endpoint);
+    block.work = work;
+    await this.node.announceBitcoinAccount(block, endpoint);
   }
 
   /** Re-read and verify the frontier before signing against RPC-provided state. */

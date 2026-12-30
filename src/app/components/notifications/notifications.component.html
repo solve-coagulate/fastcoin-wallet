@@ -3,10 +3,10 @@
   	*ngFor="let notification of notifications"
   	[class]="['uk-alert', notification.cssClass]"
   	class="uk-animation-slide-bottom-small wallet-notification"
-  	(click)="removeNotification(notification)"
   	uk-alert
   >
-    <a class="uk-alert-close close-notification" uk-close></a>
+    <button class="uk-alert-close close-notification" type="button" aria-label="Dismiss notification"
+      (click)="removeNotification(notification)" uk-close></button>
     <p [innerHTML]="notification.message"></p>
   </div>
 </div>
