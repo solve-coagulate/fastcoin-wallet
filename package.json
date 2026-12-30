@@ -19,6 +19,7 @@
     "wallet:build-website": "ng build --configuration fastcoinWebsite",
     "wallet:dev-ssl": "ng serve --ssl --open",
     "wallet:build": "ng build --configuration production",
+    "wallet:build-local": "ng build --configuration fastcoinProduction",
     "wallet:build-desktop": "ng build --configuration=desktop --base-href ",
     "desktop:compile": "cd desktop-app && tsc && cd ..",
     "desktop:build": "npm run wallet:build-desktop && npm run desktop:compile",

@@ -25,15 +25,24 @@ wallet API (port 28176) and Testnet4 WebSocket listener (port 28078). During
 local development, `npm run wallet:website` applies `proxy.conf.json` for the
 same routes.
 
-For a public deployment, configure the HTTPS site server to proxy `/rpc` to
-`http://[::1]:28176/` and proxy WebSocket upgrades from `/ws` to
-`http://[::1]:28078/`. Set `X-Forwarded-For` to the incoming client IP rather
-than appending the request's existing header. Then enable
+The production Nginx config proxies `/rpc` to `http://[::1]:28176/` and WebSocket
+upgrades from `/ws` to `http://[::1]:28078/`. It limits requests by visitor IP
+and simultaneous WebSockets by visitor IP, and replaces `X-Forwarded-For` with
+the incoming client address. Terminate TLS at the public ingress before this
+Nginx server. Enable
 `trust_forwarded_for = true` under `[public_wallet_api]` in the node's
 `config-rpc.toml` so the node's per-client limits distinguish website visitors.
-Keep the normal RPC listener and raw node WebSocket port private; expose the
-WebSocket only through the HTTPS site's `/ws` proxy route. This website profile
-uses the isolated public RPC listener for HTTP wallet actions.
+When running this Nginx container, use host networking (or an equivalent shared
+network namespace) so `::1` reaches the node's loopback listeners. Keep the
+normal RPC listener and raw node WebSocket port private; expose the WebSocket
+only through the HTTPS site's `/ws` proxy route. This website profile uses the
+isolated public RPC listener for HTTP wallet actions.
+
+The wallet still supports direct RPC for local deployments and user-selected
+servers. The Dockerfile defaults to the public website profile. For a local
+mainnet wallet that talks directly to the node's regular RPC and WebSocket
+ports, build with
+`docker build --build-arg WALLET_BUILD_SCRIPT=wallet:build-local .`.
 
 This is an independent fork. The upstream Nault project and its documentation
 below describe the wallet baseline, not Fastcoin network operations.

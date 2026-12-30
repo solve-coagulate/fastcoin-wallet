@@ -1,4 +1,8 @@
 node_modules
+.angular
+.git
+desktop-app
+e2e
 npm-debug.log
 dist
 desktop-app/dist
