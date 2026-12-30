@@ -1053,8 +1053,20 @@ export class WalletService {
     const fiatPrice = this.price.price.lastPrice;
 
     const accountIDs = this.wallet.accounts.map(a => a.id);
+    const refreshServerName = this.appSettings.settings.serverName;
+    const refreshServerAPI = this.appSettings.settings.serverAPI;
+    const snapshotStillCurrent = () => refreshServerName === this.appSettings.settings.serverName
+      && refreshServerAPI === this.appSettings.settings.serverAPI
+      && JSON.stringify(accountIDs) === JSON.stringify(this.wallet.accounts.map(a => a.id));
+    const retryIfSnapshotChanged = async () => {
+      if (snapshotStillCurrent()) return false;
+      this.wallet.updatingBalance = false;
+      await this.reloadBalances();
+      return true;
+    };
     const accounts = await this.api.accountsBalances(accountIDs);
     const frontiers = await this.api.accountsFrontiers(accountIDs);
+    if (await retryIfSnapshotChanged()) return;
     if (!accounts) {
       this.resetBalances();
       this.wallet.balanceInitialized = true;
@@ -1071,6 +1083,7 @@ export class WalletService {
         pending = await this.api.accountsPendingSorted(accountIDs);
       }
     }
+    if (await retryIfSnapshotChanged()) return;
     this.wallet.accounts.forEach(account => {
       account.pending = new BigNumber(0);
       account.pendingRaw = new BigNumber(0);
