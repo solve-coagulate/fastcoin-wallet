@@ -844,9 +844,12 @@ export class WalletService {
       this.updateBitcoinPendingTotals();
     }
     const claimed = this.claimedBitcoinDepositTxids.get(cacheKey) || new Set<string>();
-    const previous = (account.bitcoinDeposits || []).filter(candidate => !claimed.has(String(candidate.txid).toLowerCase()));
+    const previous = (account.bitcoinDeposits || [])
+      .filter(candidate => !claimed.has(String(candidate.txid).toLowerCase()))
+      .map(candidate => ({ ...candidate, stale: true }));
     // A page can end partway through the matching outputs of one claim.
     account.bitcoinDepositsStale = true;
+    account.bitcoinDeposits = previous;
     this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: previous, loading: true, error: '' });
     let cursor = { historyOffset: 0, historyOutputOffset: 0 };
     const seenCursors = new Set<string>();
@@ -931,7 +934,7 @@ export class WalletService {
       return Array.isArray(value) ? value.filter(candidate => candidate
         && /^[0-9a-f]{64}$/i.test(String(candidate.txid))
         && /^\d+$/.test(String(candidate.output_value_satoshis))
-        && Number.isSafeInteger(Number(candidate.vout))) : [];
+        && Number.isSafeInteger(Number(candidate.vout))).map(candidate => ({ ...candidate, stale: true })) : [];
     } catch (_) { return []; }
   }
 

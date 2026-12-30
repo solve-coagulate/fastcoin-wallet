@@ -6,8 +6,6 @@ import {FastcoinNodeService} from './fastcoin-node.service';
 @Injectable()
 export class WebsocketService {
 
-  queuedCommands = [];
-
   keepaliveTimeout = 60 * 1000;
   reconnectTimeout = 5 * 1000;
 
@@ -60,11 +58,11 @@ export class WebsocketService {
       if (this.socket.ws !== ws) return;
       this.socket.connected = true;
       this.connected$.next(true);
-      this.queuedCommands.forEach(queueevent => ws.send(JSON.stringify(queueevent)));
 
-      // Resubscribe to accounts?
       if (this.subscribedAccounts.length) {
-        this.subscribeAccounts(this.subscribedAccounts);
+        ws.send(JSON.stringify({ action: 'subscribe', topic: 'confirmation', options: {
+          accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
+        } }));
       }
 
       if (!this.keepaliveSet) {
@@ -135,10 +133,6 @@ export class WebsocketService {
       }
     };
     if (!this.socket.connected) {
-      this.queuedCommands.push(event);
-      if (this.queuedCommands.length >= 3) {
-        this.queuedCommands.shift(); // Prune queued commands
-      }
       return;
     }
     this.socket.ws.send(JSON.stringify(event));
@@ -151,15 +145,13 @@ export class WebsocketService {
         this.subscribedAccounts.splice(existingIndex, 1); // Remove from our internal subscription list
       }
     });
-    const event = {
-      action: 'subscribe',
-      topic: 'confirmation',
-      options: {
-        accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
-      }
-    };
-    // If we aren't connected, we don't need to do anything.  On reconnect, it won't subscribe.
+    // The server replaces the full topic filter on subscribe, so refresh it
+    // with the remaining accounts. If none remain, remove the topic itself.
     if (this.socket.connected) {
+      const event = this.subscribedAccounts.length ? {
+        action: 'subscribe', topic: 'confirmation',
+        options: { accounts: this.subscribedAccounts.map(account => this.transportAccount(account)) }
+      } : { action: 'unsubscribe', topic: 'confirmation' };
       this.socket.ws.send(JSON.stringify(event));
     }
   }
