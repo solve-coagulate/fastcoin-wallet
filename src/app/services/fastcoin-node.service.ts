@@ -25,6 +25,7 @@ export interface FastcoinConfig {
 
 export interface FastcoinDepositPage extends FastcoinCandidatePage {
   providersConfigured: boolean;
+  claimedOutputs: Array<{ txid: string; vout: number }>;
 }
 
 @Injectable()
@@ -257,6 +258,7 @@ export class FastcoinNodeService {
       throw new Error('Fastcoin node Bitcoin profile changed during discovery');
     }
     const candidates = [];
+    const claimedOutputs = [];
     const transactions = new Set<string>();
     for (const deposit of response.deposits) {
       if (!deposit || typeof deposit.txid !== 'string' || !/^[0-9a-f]{64}$/i.test(deposit.txid)
@@ -271,7 +273,10 @@ export class FastcoinNodeService {
         const vout = this.uint(output?.vout, 0xffffffff);
         if (indices.has(vout)) throw new Error('Node returned a duplicate Bitcoin output');
         indices.add(vout);
-        if (cppResponse ? this.boolean(output.claimed) : output.claimed_by != null) continue;
+        if (cppResponse ? this.boolean(output.claimed) : output.claimed_by != null) {
+          claimedOutputs.push({ txid, vout });
+          continue;
+        }
         const value = this.uint(output.satoshis, 2_100_000_000_000_000, 1);
         const claimable = cppResponse ? this.boolean(deposit.claim_eligible) : this.boolean(deposit.claimable) && deposit.status === 'verified';
         const bitcoinStatus = cppResponse
@@ -284,7 +289,7 @@ export class FastcoinNodeService {
           claimable: !consumed && confirmations >= required && claimable });
       }
     }
-    return { candidates, providersConfigured, ...(!complete ? { complete: false } : {}),
+    return { candidates, providersConfigured, claimedOutputs, ...(!complete ? { complete: false } : {}),
       next: { historyOffset: 0, historyOutputOffset: 0 }, hasMore: false,
       requiredConfirmations: required,
       revision: `${response.bitcoin_tip_height || response.provider_scan_complete || response.local_scan_complete || 'unknown'}:${candidates.length}` };

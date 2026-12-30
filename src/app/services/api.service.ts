@@ -140,41 +140,51 @@ export class ApiService {
     return normalized;
   }
 
+  private ensureRpcMap(response: any, action: string, field: string): any {
+    if (!response || typeof response !== 'object' || typeof response.error === 'string') {
+      throw new Error(typeof response?.error === 'string' ? response.error : `Node returned an invalid ${action} response`);
+    }
+    if (!response[field] || typeof response[field] !== 'object' || Array.isArray(response[field])) {
+      throw new Error(`Node returned an invalid ${action} response`);
+    }
+    return response;
+  }
+
   async accountsBalances(accounts: string[]): Promise<{balances: any }> {
-    const response = await this.request('accounts_balances', { accounts }, false);
+    const response = this.ensureRpcMap(await this.request('accounts_balances', { accounts }, false), 'accounts_balances', 'balances');
     this.ensureCompleteScan(response);
-    if (response?.balances) response.balances = this.normalizeFastcoinAccountMap(response.balances);
+    response.balances = this.normalizeFastcoinAccountMap(response.balances);
     return response;
   }
   async accountsFrontiers(accounts: string[]): Promise<{frontiers: any }> {
-    const response = await this.request('accounts_frontiers', { accounts }, false);
-    if (response?.frontiers) response.frontiers = this.normalizeFastcoinAccountMap(response.frontiers);
+    const response = this.ensureRpcMap(await this.request('accounts_frontiers', { accounts }, false), 'accounts_frontiers', 'frontiers');
+    response.frontiers = this.normalizeFastcoinAccountMap(response.frontiers);
     return response;
   }
   async accountsPending(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    const response = await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false);
+    const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
     this.ensureCompleteScan(response);
-    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingLimit(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    const response = await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
+    const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
     this.ensureCompleteScan(response);
-    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any }> {
-    const response = await this.request('accounts_receivable',
-      { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    const response = this.ensureRpcMap(await this.request('accounts_receivable',
+      { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
     this.ensureCompleteScan(response);
-    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
-    const response = await this.request('accounts_receivable',
-      { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    const response = this.ensureRpcMap(await this.request('accounts_receivable',
+      { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
     this.ensureCompleteScan(response);
-    if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
+    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
 

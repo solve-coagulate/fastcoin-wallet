@@ -43,7 +43,7 @@ describe('FastcoinNodeService', () => {
     req.flush(JSON.stringify({ providers_configured: true, history_complete: true, truncated: false,
       required_confirmations: 1008, bitcoin_tip_height: '1010', deposits: [] }));
     expect(await request).toEqual({ candidates: [], next: { historyOffset: 0, historyOutputOffset: 0 },
-      hasMore: false, providersConfigured: true, requiredConfirmations: 1008, revision: '1010:0' });
+      hasMore: false, providersConfigured: true, claimedOutputs: [], requiredConfirmations: 1008, revision: '1010:0' });
   });
 
   it('sends the Fastcoin account prefix when asking the node for work', async () => {
@@ -86,9 +86,12 @@ describe('FastcoinNodeService', () => {
     const syncing = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: false,
       truncated: true, required_confirmations: 1008, deposits: [{ txid, height: '10', confirmations: '1008',
-        status: 'verified', claimable: true, outputs: [{ vout: '0', satoshis: '1200', claimed_by: null }] }] }));
+        status: 'verified', claimable: true, outputs: [
+          { vout: '0', satoshis: '1200', claimed_by: null }, { vout: '1', satoshis: '1200', claimed_by: txid }
+        ] }] }));
     await expectAsync(syncing).toBeResolvedTo(jasmine.objectContaining({
-      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: true, complete: false,
+      candidates: [jasmine.objectContaining({ claimable: false })], providersConfigured: true, complete: false,
+      claimedOutputs: [{ txid, vout: 1 }],
     }));
     const peerOnly = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: false, history_complete: false,

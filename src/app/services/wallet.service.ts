@@ -855,6 +855,7 @@ export class WalletService {
     const seenCursors = new Set<string>();
     let revision: string;
     let scanComplete = true;
+    const claimedOutputKeys = new Set<string>();
     try {
       let pages = 0;
       while (true) {
@@ -866,6 +867,8 @@ export class WalletService {
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
         account.bitcoinProvidersConfigured = result.providersConfigured;
         scanComplete = scanComplete && result.complete !== false;
+        (result.claimedOutputs || []).forEach(output => claimedOutputKeys.add(
+          `${String(output.txid).toLowerCase()}:${output.vout}`));
         if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin verification changed during discovery');
         revision = result.revision;
         all.push(...result.candidates
@@ -877,19 +880,21 @@ export class WalletService {
       }
       const latestClaims = this.claimedBitcoinDepositTxids.get(cacheKey) || claimed;
       const returned = all.filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
+      const unclaimedPrevious = previous.filter(candidate => !claimedOutputKeys.has(
+        `${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       let nextDeposits: any[];
       if (scanComplete) {
         nextDeposits = returned.map(candidate => ({ ...candidate, stale: false }));
       } else {
         const merged = new Map<string, any>();
-        previous.forEach(candidate => merged.set(
+        unclaimedPrevious.forEach(candidate => merged.set(
           `${String(candidate.txid).toLowerCase()}:${candidate.vout}`, { ...candidate, stale: true }));
         returned.forEach(candidate => merged.set(
           `${String(candidate.txid).toLowerCase()}:${candidate.vout}`, { ...candidate, stale: false }));
         nextDeposits = Array.from(merged.values())
           .filter(candidate => !latestClaims.has(String(candidate.txid).toLowerCase()));
       }
-      const previousKeys = new Set(previous.map(candidate => `${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
+      const previousKeys = new Set(unclaimedPrevious.map(candidate => `${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       const newlyFound = nextDeposits.filter(candidate => !previousKeys.has(`${String(candidate.txid).toLowerCase()}:${candidate.vout}`));
       account.bitcoinDeposits = nextDeposits;
       account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
