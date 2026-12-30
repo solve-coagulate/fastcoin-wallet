@@ -547,8 +547,11 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
     this.node.node.status = false; // Directly set node to offline since API url changed.  Status will get set by reloadBalances
 
     // Reload balances which triggers an api check + reconnect to websocket server
-    await this.walletService.reloadBalances();
-    this.websocket.forceReconnect();
+    try {
+      await this.walletService.reloadBalances();
+    } finally {
+      this.websocket.forceReconnect();
+    }
     // this is updated after setting server to random and doing recheck of wallet balance
     this.serverAPIUpdated = this.appSettings.settings.serverAPI;
     this.serverAPI = this.serverAPIUpdated;

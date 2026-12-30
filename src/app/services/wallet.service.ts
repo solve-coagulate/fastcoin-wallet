@@ -1055,6 +1055,22 @@ export class WalletService {
     const accountIDs = this.wallet.accounts.map(a => a.id);
     const accounts = await this.api.accountsBalances(accountIDs);
     const frontiers = await this.api.accountsFrontiers(accountIDs);
+    if (!accounts) {
+      this.resetBalances();
+      this.wallet.balanceInitialized = true;
+      return;
+    }
+    let walletPendingInclUnconfirmed = Object.keys(accounts.balances).reduce((sum, accountID) =>
+      sum.plus(accounts.balances[accountID]?.pending || 0), new BigNumber(0));
+    let pending;
+    if (walletPendingInclUnconfirmed.gt(0)) {
+      if (this.appSettings.settings.minimumReceive) {
+        const minAmount = this.util.nano.mnanoToRaw(this.appSettings.settings.minimumReceive);
+        pending = await this.api.accountsPendingLimitSorted(accountIDs, minAmount.toString(10));
+      } else {
+        pending = await this.api.accountsPendingSorted(accountIDs);
+      }
+    }
     // const allFrontiers = [];
     // for (const account in frontiers.frontiers) {
     //   allFrontiers.push({ account, frontier: frontiers.frontiers[account] });
@@ -1062,14 +1078,7 @@ export class WalletService {
     // const frontierBlocks = await this.api.blocksInfo(allFrontiers.map(f => f.frontier));
 
     let walletBalance = new BigNumber(0);
-    let walletPendingInclUnconfirmed = new BigNumber(0);
     let walletPendingAboveThresholdConfirmed = new BigNumber(0);
-
-    if (!accounts) {
-      this.resetBalances();
-      this.wallet.balanceInitialized = true;
-      return;
-    }
 
     this.clearPendingBlocks();
 
@@ -1081,7 +1090,6 @@ export class WalletService {
       if (!walletAccount) continue;
 
       walletAccount.balance = new BigNumber(accounts.balances[accountID].balance || 0);
-      const accountBalancePendingInclUnconfirmed = new BigNumber(accounts.balances[accountID].pending || 0);
 
       walletAccount.balanceRaw = new BigNumber(walletAccount.balance).mod(this.nano);
 
@@ -1097,19 +1105,9 @@ export class WalletService {
       );
 
       walletBalance = walletBalance.plus(walletAccount.balance);
-      walletPendingInclUnconfirmed = walletPendingInclUnconfirmed.plus(accountBalancePendingInclUnconfirmed);
     }
 
     if (walletPendingInclUnconfirmed.gt(0)) {
-      let pending;
-
-      if (this.appSettings.settings.minimumReceive) {
-        const minAmount = this.util.nano.mnanoToRaw(this.appSettings.settings.minimumReceive);
-        pending = await this.api.accountsPendingLimitSorted(this.wallet.accounts.map(a => a.id), minAmount.toString(10));
-      } else {
-        pending = await this.api.accountsPendingSorted(this.wallet.accounts.map(a => a.id));
-      }
-
       if (pending && pending.blocks) {
         for (const block in pending.blocks) {
           if (!pending.blocks.hasOwnProperty(block)) {
