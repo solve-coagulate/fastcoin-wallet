@@ -152,25 +152,35 @@ export class ApiService {
   }
   async accountsPending(accounts: string[], count: number = 50): Promise<{blocks: any }> {
     const response = await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false);
+    this.ensureCompleteScan(response);
     if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingLimit(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
     const response = await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false);
+    this.ensureCompleteScan(response);
     if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any }> {
     const response = await this.request('accounts_receivable',
       { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false);
+    this.ensureCompleteScan(response);
     if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
   async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
     const response = await this.request('accounts_receivable',
       { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
+    this.ensureCompleteScan(response);
     if (response?.blocks) response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
+  }
+
+  private ensureCompleteScan(response: any): void {
+    if (response?.scan_complete === false || response?.scan_complete === '0') {
+      throw new Error('Fastcoin node stopped a receivable scan at its safety limit. Narrow the account list or retry later.');
+    }
   }
   async delegatorsCount(account: string): Promise<{ count: string }> {
     return await this.request('delegators_count', { account }, false);

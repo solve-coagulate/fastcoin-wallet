@@ -21,6 +21,7 @@ import { FastcoinAddressService } from '../../services/fastcoin-address.service'
 
 export function parseHttpApiServer(address: string): string | null {
   const candidate = address.trim();
+  if (candidate === '/rpc') return candidate;
   // WHATWG URL parsing repairs some malformed inputs (for example,
   // "http:///path"), so require an explicit scheme and authority first.
   if (/[\\\u0000-\u001f\u007f]/.test(candidate)
@@ -502,8 +503,9 @@ export class ConfigureAppComponent implements OnInit, OnDestroy {
     }
 
     if (this.serverWS != null && this.serverWS.trim().length > 1) {
-      if (this.serverWS.startsWith('wss://') || this.serverWS.startsWith('ws://')) {
-        newSettings.serverWS = this.serverWS;
+      const websocket = this.serverWS.trim();
+      if (websocket === '/ws' || websocket.startsWith('wss://') || websocket.startsWith('ws://')) {
+        newSettings.serverWS = websocket;
       } else {
         return this.notifications.sendWarning(this.translocoService.translate('configure-app.custom-update-server-has-an-invalid-address'));
       }

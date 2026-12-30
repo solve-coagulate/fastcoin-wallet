@@ -85,7 +85,7 @@ export class WebsocketService {
         console.log('WS', newEvent);
 
         if (newEvent.topic === 'confirmation') {
-          this.newTransactions$.next(newEvent.message);
+          this.newTransactions$.next(this.normalizeFastcoinAddresses(newEvent.message));
         }
       } catch (err) {
         console.log(`Error parsing message`, err);
@@ -118,7 +118,7 @@ export class WebsocketService {
       action: 'subscribe',
       topic: 'confirmation',
       options: {
-        accounts: accountIDs
+        accounts: accountIDs.map(account => this.transportAccount(account))
       }
     };
 
@@ -142,7 +142,7 @@ export class WebsocketService {
       action: 'unsubscribe',
       topic: 'confirmation',
       options: {
-        accounts: accountIDs
+        accounts: accountIDs.map(account => this.transportAccount(account))
       }
     };
 
@@ -156,5 +156,19 @@ export class WebsocketService {
     if (this.socket.connected) {
       this.socket.ws.send(JSON.stringify(event));
     }
+  }
+
+  private transportAccount(account: string): string {
+    return this.appSettings.settings.serverName === 'fastcoin' ? account.replace(/^nano_/, 'fast_') : account;
+  }
+
+  private normalizeFastcoinAddresses(value: any): any {
+    if (this.appSettings.settings.serverName !== 'fastcoin') return value;
+    if (typeof value === 'string') return value.replace(/^fast_/, 'nano_');
+    if (Array.isArray(value)) return value.map(item => this.normalizeFastcoinAddresses(item));
+    if (value && typeof value === 'object') {
+      Object.keys(value).forEach(key => value[key] = this.normalizeFastcoinAddresses(value[key]));
+    }
+    return value;
   }
 }

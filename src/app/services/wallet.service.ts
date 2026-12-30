@@ -36,6 +36,7 @@ export interface WalletAccount {
   bitcoinDeposits?: any[];
   bitcoinDepositError?: string;
   bitcoinDepositsStale?: boolean;
+  bitcoinProvidersConfigured?: boolean;
   bitcoinDepositScope?: string;
 }
 
@@ -777,6 +778,23 @@ export class WalletService {
     await this.refreshBitcoinDeposits([accountID]);
     assertSearchCurrent();
     if ((account.bitcoinDeposits || []).length || account.bitcoinDepositError) return;
+    if (account.bitcoinProvidersConfigured === false && !account.frontier) {
+      const nodeAccount = await this.fastcoinNode.accountInfo(account.id);
+      assertSearchCurrent();
+      if (nodeAccount.unopened) {
+        onStatus?.('search');
+        try {
+          await this.fastcoinWallet.announceBitcoinAccount(account);
+        } catch (error) {
+          if (!/Unlock the Nault wallet once to authorize Bitcoin peer discovery/.test(error?.message || '')) throw error;
+          onStatus?.('unlock');
+          const unlocked = await this.requestWalletUnlock();
+          assertSearchCurrent();
+          if (!unlocked) throw new Error('Bitcoin peer search cancelled');
+          await this.fastcoinWallet.announceBitcoinAccount(account);
+        }
+      }
+    }
     const deadline = Date.now() + 12_000;
     do {
       await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -817,6 +835,7 @@ export class WalletService {
     const cacheKey = this.bitcoinDepositCacheKey(account.id);
     if (account.bitcoinDepositScope !== cacheKey) {
       account.bitcoinDepositScope = cacheKey;
+      account.bitcoinProvidersConfigured = undefined;
       account.bitcoinDeposits = this.cachedBitcoinDeposits(account.id);
       account.bitcoinDepositsStale = account.bitcoinDeposits.length > 0;
       account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
@@ -840,6 +859,7 @@ export class WalletService {
         if (++pages > 256) throw new Error('Reached the bounded Bitcoin history scan limit');
         const result = await this.fastcoinNode.candidates(account.id, cursor);
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
+        account.bitcoinProvidersConfigured = result.providersConfigured;
         if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin verification changed during discovery');
         revision = result.revision;
         all.push(...result.candidates
@@ -1005,6 +1025,7 @@ export class WalletService {
     if (this.wallet.updatingBalance) return;
 
     this.wallet.updatingBalance = true;
+    try {
     const fiatPrice = this.price.price.lastPrice;
 
     const accountIDs = this.wallet.accounts.map(a => a.id);
@@ -1022,7 +1043,6 @@ export class WalletService {
 
     if (!accounts) {
       this.resetBalances();
-      this.wallet.updatingBalance = false;
       this.wallet.balanceInitialized = true;
       return;
     }
@@ -1154,13 +1174,15 @@ export class WalletService {
     // eslint-disable-next-line
     this.wallet.hasPending = walletPendingAboveThresholdConfirmed.gt(0);
 
-    this.wallet.updatingBalance = false;
     this.wallet.balanceInitialized = true;
 
     if (this.wallet.pendingBlocks.length) {
       await this.processPendingBlocks();
     }
     this.informBalanceRefresh();
+    } finally {
+      this.wallet.updatingBalance = false;
+    }
   }
 
   async loadWalletAccount(accountIndex, accountID) {

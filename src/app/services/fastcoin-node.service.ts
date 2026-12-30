@@ -142,7 +142,7 @@ export class FastcoinNodeService {
   }
 
   async accountInfo(account: string, endpoint = this.endpoint): Promise<any> {
-    const data = await this.post({ action: 'account_info', account, receivable: true, representative: true, weight: true }, endpoint);
+    const data = await this.post({ action: 'account_info', account: account.replace(/^nano_/, 'fast_'), receivable: true, representative: true, weight: true }, endpoint);
     if (data.error) {
       if (/account not found/i.test(data.error)) return { unopened: true, balance: '0', frontier: null, representative: null };
       throw new Error(data.error);
@@ -239,7 +239,8 @@ export class FastcoinNodeService {
     if (response.error) throw new Error(response.error);
     const cppResponse = Object.prototype.hasOwnProperty.call(response, 'providers_available');
     const providersConfigured = this.boolean(cppResponse ? response.providers_available : response.providers_configured);
-    if (cppResponse && !this.boolean(response.local_scan_complete)) {
+    if (cppResponse && (!this.boolean(response.local_scan_complete)
+      || (this.boolean(response.providers_available) && !this.boolean(response.provider_scan_complete)))) {
       throw new Error('Fastcoin node Bitcoin deposit history is incomplete');
     }
     if (providersConfigured && !cppResponse && (!this.boolean(response.history_complete) || this.boolean(response.truncated))) {
@@ -291,7 +292,10 @@ export class FastcoinNodeService {
     return data.work.toLowerCase();
   }
   async process(block: any, subtype: 'send'|'receive'|'open', endpoint = this.endpoint): Promise<string> {
-    return this.submission(await this.post({ action: 'process', json_block: true, subtype, block }, endpoint));
+    const rpcBlock = { ...block,
+      ...(typeof block.account === 'string' ? { account: block.account.replace(/^nano_/, 'fast_') } : {}),
+      ...(typeof block.representative === 'string' ? { representative: block.representative.replace(/^nano_/, 'fast_') } : {}) };
+    return this.submission(await this.post({ action: 'process', json_block: true, subtype, block: rpcBlock }, endpoint));
   }
   async announceBitcoinAccount(block: any, endpoint = this.endpoint): Promise<void> {
     const rpcBlock = { ...block, account: block.account.replace(/^nano_/, 'fast_'),

@@ -5,9 +5,10 @@
 This fork adapts the Nault browser wallet for Fastcoin accounts, Bitcoin
 deposit discovery, and signed claim submission. The dedicated
 `fastcoinProduction` build defaults to a local Fastcoin node at
-`http://[::1]:18076`, WebSocket at `ws://[::1]:18078`, and local Electrum
-verifier API at `http://127.0.0.1:8760`. Operators must run and configure those
-services themselves; this repository does not provide a hosted node.
+`http://[::1]:18076` and WebSocket at `ws://[::1]:18078`. Bitcoin discovery and
+claim verification are provided by the selected Fastcoin node; the wallet has
+no separate verifier service. Operators must run and configure the node
+themselves; this repository does not provide a hosted node.
 
 Bitcoin mainnet addresses are irreversible burns with no redemption path.
 Public Fastcoin peer bootstrap and live claim settlement are not yet validated.
@@ -54,10 +55,19 @@ docker run -d --name fastcoin-wallet-public-testnet --network host \
   fastcoin-wallet-public-testnet
 ```
 
-Configure the Testnet4 node's `[public_wallet_api]` listener on loopback port
-28176 and its WebSocket listener on loopback port 28078 before starting the
-container. Once the local HTTPS ingress is configured, open the wallet through
-that HTTPS site. The container itself listens only on `127.0.0.1:8080`.
+Configure the Testnet4 C++ node's `config-rpc.toml` with
+`[public_wallet_api] enable = true`, `address = "::1"`, `port = 28176`, and
+`trust_forwarded_for = true`. In `config-node.toml`, enable its WebSocket at
+`[node.websocket]` with `enable = true`, `address = "::1"`, and `port = 28078`;
+leave `allow_all_local_accounts = false` so public subscribers cannot request
+extra confirmations for accounts in the node's local wallets. The web wallet
+subscribes to its own explicit account list. Set a representative in the web
+wallet's settings because the public API intentionally omits the node's local
+wallet representative. The isolated public wallet API is currently provided
+by the C++ node; Rust nodes do not yet have an equivalent restricted listener.
+
+Once the local HTTPS ingress is configured, open the wallet through that HTTPS
+site. The container itself listens only on `127.0.0.1:8080`.
 During local development, `npm run wallet:website` serves the same profile on
 `127.0.0.1:4200` and uses `proxy.conf.json` for `/rpc` and `/ws`.
 
