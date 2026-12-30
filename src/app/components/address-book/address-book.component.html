@@ -34,6 +34,7 @@
             <div class="text-snippet">{{ 'general.new' | transloco }}</div>
             <div class="text-full">+{{ totalTrackedPending | rai: 'mnano,true' | amountsplit: 0 }}{{ totalTrackedPending | rai: 'mnano,true' | amountsplit: 1 }} FAST</div>
           </div>
+          <div *ngIf="!trackedPendingScanComplete" class="text-half-muted">Incoming balance is unavailable while the node's pending scan is incomplete.</div>
           <div class="account-amounts-converted uk-width-1-1 text-half-muted">
             {{ totalTrackedBalanceFiat | fiat: appSettings.settings.displayCurrency }}
           </div>

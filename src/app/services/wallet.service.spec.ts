@@ -52,9 +52,9 @@ describe('WalletService', () => {
     const restored = await service.loadWalletAccount(3, account);
 
     expect(restored.bitcoinDeposits).toEqual([{ ...deposit, stale: true }]);
-    expect(restored.bitcoinPending.toString()).toBe('0.00009');
+    expect(restored.bitcoinPending.toString()).toBe('0');
     expect(service.wallet.bitcoinDeposits).toEqual([{ ...deposit, stale: true }]);
-    expect(service.wallet.bitcoinPending.toString()).toBe('0.00009');
+    expect(service.wallet.bitcoinPending.toString()).toBe('0');
     localStorage.removeItem(cacheKey);
   });
 

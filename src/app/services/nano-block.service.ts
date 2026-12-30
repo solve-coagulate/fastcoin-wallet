@@ -37,6 +37,9 @@ export class NanoBlockService {
   }
 
   private assertFastcoinEndpoint(endpoint: string|null): void {
+    if (this.fastcoinNode.requiresPinnedNetworkVerification && !this.fastcoinNode.hasVerifiedNetwork) {
+      throw new Error('The built-in Fastcoin node has not passed the website network check');
+    }
     if (endpoint !== null && (this.settings.settings.serverAPI !== endpoint
       || (this.settings.settings.serverName !== 'fastcoin' && this.settings.settings.serverName !== 'custom'))) {
       throw new Error('Fastcoin API Server changed during this operation; refresh the account and retry');

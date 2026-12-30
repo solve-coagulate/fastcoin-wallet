@@ -48,6 +48,7 @@ export class AddressBookComponent implements OnInit, AfterViewInit, OnDestroy {
   totalTrackedBalanceRaw = new BigNumber(0);
   totalTrackedBalanceFiat = 0;
   totalTrackedPending = new BigNumber(0);
+  trackedPendingScanComplete = true;
   fiatPrice = 0;
   priceSub = null;
   refreshSub = null;
@@ -160,6 +161,7 @@ export class AddressBookComponent implements OnInit, AfterViewInit, OnDestroy {
     this.totalTrackedBalanceRaw = new BigNumber(0);
     this.totalTrackedBalanceFiat = 0;
     this.totalTrackedPending = new BigNumber(0);
+    this.trackedPendingScanComplete = true;
 
     // Get account balances for all account in address book not in wallet (which has tracking active)
     const accountIDsWallet = this.walletService.wallet.accounts.map(a => a.id);
@@ -175,6 +177,8 @@ export class AddressBookComponent implements OnInit, AfterViewInit, OnDestroy {
     } else {
       pending = await this.api.accountsPendingSorted(accountIDs);
     }
+    this.trackedPendingScanComplete = pending?.scan_complete !== false && pending?.scan_complete !== '0'
+      && this.walletService.wallet.pendingScanComplete !== false;
 
     // Save balances
     for (const entry of this.addressBookService.addressBook) {
@@ -190,7 +194,7 @@ export class AddressBookComponent implements OnInit, AfterViewInit, OnDestroy {
       const walletAccount = this.walletService.wallet.accounts.find(a => a.id === entry.account);
       if (walletAccount) {
         balanceAccount.balance = walletAccount.balance;
-        balanceAccount.pending = walletAccount.pending;
+        balanceAccount.pending = this.trackedPendingScanComplete ? walletAccount.pending : new BigNumber(0);
         balanceAccount.balanceFiat = walletAccount.balanceFiat;
         balanceAccount.balanceRaw = walletAccount.balanceRaw;
       // Add balances from RPC data
@@ -206,7 +210,7 @@ export class AddressBookComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     // Add pending from RPC data
-    if (pending && pending.blocks) {
+    if (this.trackedPendingScanComplete && pending && pending.blocks) {
       for (const block in pending.blocks) {
         if (!pending.blocks.hasOwnProperty(block)) {
           continue;

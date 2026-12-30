@@ -50,6 +50,11 @@ export class WebsocketService {
       console.log('No Websocket server available.');
       return;
     }
+    if (this.fastcoinNode.requiresPinnedNetworkVerification && !this.fastcoinNode.hasVerifiedNetwork) {
+      this.socket.connected = false;
+      this.connected$.next(false);
+      return;
+    }
     const wsUrl = this.appSettings.settings.serverWS;
     const ws = new WebSocket(wsUrl);
     this.socket.ws = ws;

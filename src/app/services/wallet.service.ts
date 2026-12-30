@@ -60,6 +60,7 @@ export interface FullWallet {
   seed: string|null;
   balance: BigNumber;
   pending: BigNumber;
+  pendingScanComplete?: boolean;
   balanceRaw: BigNumber;
   pendingRaw: BigNumber;
   balanceFiat: number;
@@ -122,6 +123,7 @@ export class WalletService {
     seed: '',
     balance: new BigNumber(0),
     pending: new BigNumber(0),
+    pendingScanComplete: true,
     balanceRaw: new BigNumber(0),
     pendingRaw: new BigNumber(0),
     balanceFiat: 0,
@@ -714,6 +716,7 @@ export class WalletService {
     this.wallet.balanceFiat = 0;
     this.wallet.pendingFiat = 0;
     this.wallet.hasPending = false;
+    this.wallet.pendingScanComplete = true;
     this.wallet.selectedAccountId = null;
     this.wallet.selectedAccount = null;
     this.wallet.selectedAccount$.next(null);
@@ -744,6 +747,8 @@ export class WalletService {
         if (account.bitcoinDepositError === message) continue;
         account.bitcoinDepositError = message;
         account.bitcoinDepositsStale = !!account.bitcoinDeposits?.length;
+        account.bitcoinDeposits = (account.bitcoinDeposits || []).map(candidate => ({ ...candidate, stale: true }));
+        account.bitcoinPending = this.bitcoinDepositTotal(account.bitcoinDeposits);
         this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: account.bitcoinDeposits || [],
           loading: false, error: message });
       }
@@ -850,6 +855,8 @@ export class WalletService {
     // A page can end partway through the matching outputs of one claim.
     account.bitcoinDepositsStale = true;
     account.bitcoinDeposits = previous;
+    account.bitcoinPending = this.bitcoinDepositTotal(previous);
+    this.updateBitcoinPendingTotals();
     this.bitcoinDepositsUpdated$.next({ account: account.id, candidates: previous, loading: true, error: '' });
     let cursor = { historyOffset: 0, historyOutputOffset: 0 };
     const seenCursors = new Set<string>();
@@ -952,7 +959,8 @@ export class WalletService {
   }
 
   private bitcoinDepositTotal(candidates: any[]): BigNumber {
-    return (candidates || []).reduce((sum, candidate) => sum.plus(candidate.output_value_satoshis || 0), new BigNumber(0)).div(100000000);
+    return (candidates || []).filter(candidate => candidate.stale !== true)
+      .reduce((sum, candidate) => sum.plus(candidate.output_value_satoshis || 0), new BigNumber(0)).div(100000000);
   }
 
   /** Keep the wallet summary in step with deposits already shown by the account view. */
@@ -1075,13 +1083,15 @@ export class WalletService {
     let walletPendingInclUnconfirmed = Object.keys(accounts.balances).reduce((sum, accountID) =>
       sum.plus(accounts.balances[accountID]?.pending || 0), new BigNumber(0));
     let pending;
-    if (walletPendingInclUnconfirmed.gt(0)) {
+    let pendingScanComplete = accounts.scan_complete !== false && accounts.scan_complete !== '0';
+    if (walletPendingInclUnconfirmed.gt(0) && pendingScanComplete) {
       if (refreshMinimumReceive) {
         const minAmount = this.util.nano.mnanoToRaw(refreshMinimumReceive);
         pending = await this.api.accountsPendingLimitSorted(accountIDs, minAmount.toString(10));
       } else {
         pending = await this.api.accountsPendingSorted(accountIDs);
       }
+      pendingScanComplete = pendingScanComplete && pending?.scan_complete !== false && pending?.scan_complete !== '0';
     }
     if (!snapshotStillCurrent()) { retryAfterRefresh = true; return; }
     this.wallet.accounts.forEach(account => {
@@ -1090,6 +1100,7 @@ export class WalletService {
       account.pendingFiat = 0;
       account.receivePow = false;
     });
+    this.wallet.pendingScanComplete = pendingScanComplete;
     // const allFrontiers = [];
     // for (const account in frontiers.frontiers) {
     //   allFrontiers.push({ account, frontier: frontiers.frontiers[account] });
@@ -1126,7 +1137,7 @@ export class WalletService {
       walletBalance = walletBalance.plus(walletAccount.balance);
     }
 
-    if (walletPendingInclUnconfirmed.gt(0)) {
+    if (walletPendingInclUnconfirmed.gt(0) && pendingScanComplete) {
       if (pending && pending.blocks) {
         for (const block in pending.blocks) {
           if (!pending.blocks.hasOwnProperty(block)) {

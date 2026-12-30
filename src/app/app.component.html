@@ -196,6 +196,9 @@
                         </div>
                       </div>
                     </div>
+                    <div class="label secondary uk-text-warning" *ngIf="wallet.pendingScanComplete === false">
+                      Incoming balance is incomplete because this node reached its scan limit. Refresh or use another node.
+                    </div>
                   </div>
                 </div>
                 <div class="nav-separator-top"></div>

@@ -19,6 +19,7 @@ describe('FastcoinWalletService immature claims', () => {
     const publicKey = '00'.repeat(32);
     const accountAddress = addresses.fromPublicKeyHex(publicKey);
     const node: any = {
+      assertNetworkVerified: jasmine.createSpy(),
       endpoint,
       accountInfo: jasmine.createSpy().and.returnValue(Promise.resolve({ unopened: true, balance: '0' })),
       work: jasmine.createSpy().and.returnValue(Promise.resolve('00'.repeat(8))),
@@ -68,6 +69,18 @@ describe('FastcoinWalletService immature claims', () => {
 
     await expectAsync(service.claim({ ...candidate, confirmations: 0, unconfirmed: true }, snapshot, accountAddress))
       .toBeRejectedWithError(/not ready/);
+    expect(node.work).not.toHaveBeenCalled();
+    expect(node.process).not.toHaveBeenCalled();
+  });
+
+  it('rejects a claim before signing when the pinned node network is unverified', async () => {
+    const { service, node, accountAddress } = createFixture();
+    node.assertNetworkVerified.and.throwError('network check failed');
+
+    await expectAsync(service.claim({ ...candidate, confirmations: 1008 },
+      { unopened: true, balanceRaw: BigInt(0) }, accountAddress)).toBeRejectedWithError(/network check failed/);
+
+    expect((service as any).sign).not.toHaveBeenCalled();
     expect(node.work).not.toHaveBeenCalled();
     expect(node.process).not.toHaveBeenCalled();
   });

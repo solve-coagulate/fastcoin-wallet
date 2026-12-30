@@ -251,21 +251,41 @@ export class ManageWalletComponent implements OnInit {
     this.exportingCsv = true;
     const transactionCount = this.csvCount === '' ? 0 : parseInt(this.csvCount, 10);
     const transactionOffset = this.csvOffset === '' ? 0 : parseInt(this.csvOffset, 10);
-    const history = await this.api.accountHistory(this.csvAccount, transactionCount, false, transactionOffset, this.selectedOrder);
-    this.exportingCsv = false; // reset it here in case the file download fails (don't want spinning button forever)
-
-    // contruct the export data
     const csvData = [];
-    if (history && history.history && history.history.length > 0) {
-      history.history.forEach(a => {
-        csvData.push({'account': a.account, 'type': a.type, 'amount': this.util.nano.rawToMnano(a.amount).toString(10),
-        'hash': a.hash, 'height': a.height, 'time': formatDate(a.local_timestamp * 1000, 'y-MM-d HH:mm:ss', 'en-US')});
-      });
+    let cursor: string|undefined;
+    let offset = transactionOffset;
+    const targetCount = transactionCount > 0 ? transactionCount : Number.POSITIVE_INFINITY;
+    const seenCursors = new Set<string>();
+    try {
+      for (let page = 0; page < 10000 && csvData.length < targetCount; page++) {
+        const count = Math.min(500, targetCount - csvData.length);
+        const history = await this.api.accountHistory(this.csvAccount, count, false, offset, this.selectedOrder, cursor);
+        if (!history || !Array.isArray(history.history)) {
+          throw new Error('Node returned an invalid transaction history page; export stopped before producing an incomplete file.');
+        }
+        if (history?.history?.length) {
+          history.history.forEach(a => {
+            csvData.push({'account': a.account, 'type': a.type, 'amount': this.util.nano.rawToMnano(a.amount).toString(10),
+              'hash': a.hash, 'height': a.height, 'time': formatDate(a.local_timestamp * 1000, 'y-MM-d HH:mm:ss', 'en-US')});
+          });
+        }
+        const nextCursor = this.selectedOrder ? history?.next : history?.previous;
+        if (!nextCursor || /^0+$/.test(nextCursor)) break;
+        if (seenCursors.has(nextCursor)) throw new Error('History pagination cursor repeated; export stopped before producing an incomplete file.');
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+        offset = 0;
+        if (page === 9999 && csvData.length < targetCount) {
+          throw new Error('History export reached its page limit; export a smaller range.');
+        }
+      }
+    } catch (error) {
+      return this.notifications.sendWarning(error?.message || 'Unable to download the complete transaction history.');
+    } finally {
+      this.exportingCsv = false;
     }
 
-    if (csvData.length === 0) {
-      return this.notifications.sendWarning(`No transaction history found or bad server response!`);
-    }
+    if (csvData.length === 0) return this.notifications.sendWarning(`No transaction history found or bad server response!`);
 
     // download file
     const fileName = `${this.csvAccount}_offset=${this.csvOffset === '' ? 0 : this.csvOffset}${this.selectedOrder === true ? '_oldestFirst' : '_newestFirst'}.csv`;

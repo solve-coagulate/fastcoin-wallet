@@ -170,14 +170,21 @@ export class FastcoinNodeService {
     if (!this.currentProfile()) await this.syncNodeProfile();
     const profile = this.requireCurrentProfile();
     const data = await this.post({ action: 'version' }, this.endpoint, 5000);
+    if (this.verifiedProfile !== profile || this.currentProfile() !== profile) {
+      throw new Error('Fastcoin node profile changed during Bitcoin status check');
+    }
     if (data.error) throw new Error(data.error);
     const network = data.bitcoin_network;
     const confirmations = Number(data.maturity_confirmations);
     const height = data.bitcoin_header_height;
+    const profileMismatch = network !== profile.config.bitcoinNetwork
+      || typeof data.network_identifier !== 'string'
+      || data.network_identifier.toLowerCase() !== profile.config.networkId
+      || confirmations !== profile.config.requiredConfirmations;
+    if (profileMismatch) this.invalidateVerifiedProfile();
     if (!['mainnet', 'regtest', 'testnet4'].includes(network)
       || !Number.isSafeInteger(confirmations) || confirmations < 1 || confirmations > 1_000_000
-      || network !== profile.config.bitcoinNetwork || confirmations !== profile.config.requiredConfirmations
-      || this.currentProfile() !== profile || data.network_identifier?.toLowerCase() !== profile.config.networkId
+      || profileMismatch
       || (height !== 'unknown' && !/^\d+$/.test(String(height)))) {
       throw new Error('Node returned invalid Bitcoin status');
     }
@@ -191,6 +198,24 @@ export class FastcoinNodeService {
 
   get hasVerifiedNetwork(): boolean {
     return this.appSettings.settings.serverName !== 'offline' && !!this.currentProfile();
+  }
+
+  /** The built-in website endpoint must match its compiled-in ledger profile before use. */
+  get requiresPinnedNetworkVerification(): boolean {
+    return environment.production && !environment.desktop
+      && this.appSettings.settings.serverName === 'fastcoin';
+  }
+
+  assertNetworkVerified(): void {
+    if (this.requiresPinnedNetworkVerification && !this.hasVerifiedNetwork) {
+      throw new Error('The built-in Fastcoin node has not passed the website network check');
+    }
+  }
+
+  private invalidateVerifiedProfile(): void {
+    if (!this.verifiedProfile) return;
+    this.verifiedProfile = undefined;
+    this.profileUpdated.next();
   }
 
   private currentProfile() {
@@ -209,9 +234,15 @@ export class FastcoinNodeService {
   async syncNodeProfile(setDefaultRepresentative = false): Promise<void> {
     const endpoint = this.endpoint;
     const request = ++this.profileRequest;
+    this.invalidateVerifiedProfile();
     const data = await this.post({ action: 'version' }, endpoint, 5000);
     if (request !== this.profileRequest || endpoint !== this.endpoint) return;
     if (data.error) throw new Error(data.error);
+    if (environment.production && !environment.desktop && this.appSettings.settings.serverName === 'fastcoin'
+      && (data.bitcoin_network !== environment.fastcoinBitcoinNetwork
+        || data.network_identifier !== environment.fastcoinNetworkId)) {
+      throw new Error(`The built-in wallet requires the configured ${environment.fastcoinBitcoinNetwork} Fastcoin ledger`);
+    }
     this.nodeVendor = String(data.node_vendor || '');
     const confirmations = Number(data.maturity_confirmations);
     if (!Number.isSafeInteger(confirmations) || confirmations < 1 || confirmations > 1_000_000) {
@@ -247,8 +278,8 @@ export class FastcoinNodeService {
     const complete = cppResponse
       ? this.boolean(response.local_scan_complete)
         && (!providersConfigured || this.boolean(response.provider_scan_complete))
-      : (Object.prototype.hasOwnProperty.call(response, 'history_complete')
-        ? this.boolean(response.history_complete) : !providersConfigured)
+      : (!providersConfigured || (Object.prototype.hasOwnProperty.call(response, 'history_complete')
+        ? this.boolean(response.history_complete) : true))
         && !this.boolean(response.truncated);
     if (!Array.isArray(response.deposits)) throw new Error('Node returned an invalid Bitcoin deposit list');
     const requiredValue = cppResponse ? requiredConfirmations : response.required_confirmations;
@@ -336,6 +367,9 @@ export class FastcoinNodeService {
   private post(body: any, endpoint = this.endpoint, timeoutMs = 20000): Promise<any> {
     if (this.appSettings.settings.serverName === 'offline') {
       return Promise.reject(new Error('Fastcoin RPC is unavailable while Offline Mode is enabled'));
+    }
+    if (body.action !== 'version' && this.requiresPinnedNetworkVerification && !this.hasVerifiedNetwork) {
+      return Promise.reject(new Error('The built-in Fastcoin node has not passed the website network check'));
     }
     let auth = '';
     try { auth = JSON.parse(localStorage.getItem('nanovault-appsettings') || '{}').serverAuth || ''; } catch (_) { /* Ignore invalid optional settings */ }

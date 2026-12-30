@@ -14,6 +14,9 @@ export class ApiService {
 
   private async request(action, data, skipError, url = '', validateResponse?, forceEndpoint = false,
     forceFastcoinAddressFormat = false, normalizeAddresses = true): Promise<any> {
+    if (this.fastcoinNode.requiresPinnedNetworkVerification && !this.fastcoinNode.hasVerifiedNetwork) {
+      throw new Error('The built-in Fastcoin node has not passed the website network check');
+    }
     data.action = action;
     if (normalizeAddresses) data = this.normalizeFastcoinAddresses(data, forceFastcoinAddressFormat);
     // Fastcoin must never send account reads or blocks to a public Nano RPC.
@@ -155,11 +158,10 @@ export class ApiService {
     return response;
   }
 
-  async accountsBalances(accounts: string[]): Promise<{balances: any }> {
+  async accountsBalances(accounts: string[]): Promise<{balances: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { balances: {} };
     const response = this.ensureRpcMap(await this.request('accounts_balances', { accounts }, false), 'accounts_balances', 'balances');
     if (!response) return response;
-    this.ensureCompleteScan(response);
     response.balances = this.normalizeFastcoinAccountMap(response.balances);
     return response;
   }
@@ -174,7 +176,6 @@ export class ApiService {
     if (!accounts.length) return { blocks: {} };
     const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
     if (!response) return response;
-    this.ensureCompleteScan(response);
     response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
@@ -182,25 +183,22 @@ export class ApiService {
     if (!accounts.length) return { blocks: {} };
     const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
     if (!response) return response;
-    this.ensureCompleteScan(response);
     response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
-  async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any }> {
+  async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { blocks: {} };
     const response = this.ensureRpcMap(await this.request('accounts_receivable',
       { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
     if (!response) return response;
-    this.ensureCompleteScan(response);
     response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
-  async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
+  async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { blocks: {} };
     const response = this.ensureRpcMap(await this.request('accounts_receivable',
       { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
     if (!response) return response;
-    this.ensureCompleteScan(response);
     response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
     return response;
   }
@@ -290,13 +288,13 @@ export class ApiService {
     return await this.request('process', { json_block: true, block: blockForRpc, watch_work: 'false', subtype: TxType[subtype] },
       false, endpoint, undefined, !!endpoint, false, false);
   }
-  async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false): Promise<{history: any }> {
+  async accountHistory(account, count = 25, raw = false, offset = 0, reverse = false, head?: string): Promise<{history: any; next?: string; previous?: string }> {
     // use unlimited count if 0
     let response;
     if (count === 0) {
-      response = await this.request('account_history', { account, raw, offset, reverse}, false);
+      response = await this.request('account_history', { account, raw, offset, reverse, ...(head ? { head } : {})}, false);
     } else {
-      response = await this.request('account_history', { account, count, raw, offset, reverse}, false);
+      response = await this.request('account_history', { account, count, raw, offset, reverse, ...(head ? { head } : {})}, false);
     }
     this.ensureCompleteScan(response);
     return response;

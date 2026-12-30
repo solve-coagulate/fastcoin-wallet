@@ -48,6 +48,7 @@ describe('FastcoinWalletService', () => {
     const keyPair = util.account.generateAccountKeyPair(util.hex.toUint8('ab'.repeat(32)), true);
     const accountID = util.account.getPublicAccountID(keyPair.publicKey);
     const node: any = {
+      assertNetworkVerified: jasmine.createSpy(),
       endpoint: 'http://127.0.0.1:45100',
       config: { networkId: 'test-network' },
       work: jasmine.createSpy().and.returnValue(Promise.resolve('f'.repeat(16))),
@@ -108,6 +109,7 @@ describe('FastcoinWalletService', () => {
     spyOn(util.nano, 'hashStateBlock').and.returnValue(util.hex.toUint8(frontier));
     const verifySignature = spyOn(window['nacl'].sign.detached, 'verify').and.returnValue(signatureIsValid);
     const node: any = {
+      assertNetworkVerified: jasmine.createSpy(),
       accountInfo: jasmine.createSpy().and.returnValue(Promise.resolve(current)),
       blockInfo: jasmine.createSpy().and.returnValue(Promise.resolve({ subtype: 'epoch', contents: block }))
     };
@@ -140,6 +142,7 @@ describe('FastcoinWalletService', () => {
     const keyPair = util.account.generateAccountKeyPair(util.hex.toUint8('ab'.repeat(32)), true);
     const repAddress = addresses.fromPublicKeyHex('11'.repeat(32));
     const node: any = {
+      assertNetworkVerified: jasmine.createSpy(),
       get endpoint() { return endpoint; },
       accountInfo: jasmine.createSpy().and.returnValue(Promise.resolve({ unopened: true, balance: '0' })),
       work: jasmine.createSpy().and.callFake(async () => { endpoint = 'http://fast-b.local:45100'; return '0'.repeat(16); }),
@@ -171,6 +174,7 @@ describe('FastcoinWalletService', () => {
     const accountAddress = addresses.fromPublicKeyHex(accountPublicKey);
     const process = jasmine.createSpy().and.returnValue(Promise.resolve('aa'.repeat(32)));
     const node: any = {
+      assertNetworkVerified: jasmine.createSpy(),
       endpoint: 'http://fast.local:45100',
       accountInfo: jasmine.createSpy().and.returnValue(Promise.resolve({ unopened: true, balance: '0' })),
       work: jasmine.createSpy().and.returnValue(Promise.resolve('00'.repeat(8))), process

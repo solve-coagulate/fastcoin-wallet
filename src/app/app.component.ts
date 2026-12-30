@@ -104,8 +104,11 @@ export class AppComponent implements OnInit {
     }
     if (nodeLink) {
       try {
-        this.fastcoinNode.useEndpointFromNodeLink(nodeLink);
-        nodeLinkApplied = true;
+        const useLinkedNode = window.confirm(`Connect this wallet to the Fastcoin node at ${nodeLink}? Its ledger and Bitcoin network will control the addresses and claims shown here.`);
+        if (useLinkedNode) {
+          this.fastcoinNode.useEndpointFromNodeLink(nodeLink);
+          nodeLinkApplied = true;
+        }
         launchParams.delete('fastcoin_api');
       } catch (error) {
         console.warn('Ignoring invalid Fastcoin node link', error);

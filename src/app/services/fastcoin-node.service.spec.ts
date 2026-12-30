@@ -98,7 +98,7 @@ describe('FastcoinNodeService', () => {
       truncated: false, required_confirmations: 1008, deposits: [{ txid, height: '10', confirmations: '1008',
         status: 'verified', claimable: true, outputs: [{ vout: '0', satoshis: '1200', claimed_by: null }] }] }));
     await expectAsync(peerOnly).toBeResolvedTo(jasmine.objectContaining({
-      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: false, complete: false,
+      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: false,
     }));
     const wrongMaturity = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: true,

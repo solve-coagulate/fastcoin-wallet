@@ -50,10 +50,12 @@ export class FastcoinWalletService {
   }
 
   async claim(candidate: any, snapshot: any, representativeAddress: string): Promise<string> {
+    this.node.assertNetworkVerified();
     const account = this.requireSigner();
     if (!candidate || candidate.claimable !== true) throw new Error('Fastcoin node has not verified this Bitcoin deposit as claimable');
     const endpoint = this.node.endpoint;
     await this.validateCurrentFrontier(account, snapshot, endpoint);
+    this.node.assertNetworkVerified();
     const confirmations = this.uint(candidate.confirmations, 0xffffffff);
     const required = this.uint(candidate.required_confirmations, 1_000_000);
     if (candidate.stale || candidate.unconfirmed || !required || confirmations < required) {
@@ -79,13 +81,16 @@ export class FastcoinWalletService {
       link: this.hex32(candidate.txid), work
     };
     this.assertEndpoint(endpoint);
+    this.node.assertNetworkVerified();
     block.signature = this.sign(this.util.nano.hashStateBlock(block));
     this.assertEndpoint(endpoint);
+    this.node.assertNetworkVerified();
     return this.node.process(block, snapshot.unopened ? 'open' : 'receive', endpoint);
   }
 
   /** Ask Fastcoin peers to look for Bitcoin deposits to an unopened account. */
   async announceBitcoinAccount(naultAccount: any, signal?: AbortSignal): Promise<void> {
+    this.node.assertNetworkVerified();
     const assertNotAborted = () => { if (signal?.aborted) throw new Error('Bitcoin peer search cancelled'); };
     assertNotAborted();
     const account = this.attachAccount(naultAccount);
@@ -99,6 +104,7 @@ export class FastcoinWalletService {
     };
     const signatureKey = `fastcoin-bitcoin-announcement-signature-v1:${this.node.config.networkId}:${account.publicKey.toLowerCase()}`;
     let signature = '';
+    this.node.assertNetworkVerified();
     if (account.keyPair && account.keyPair.secretKey) {
       signature = this.sign(this.util.nano.hashStateBlock(block));
       try { localStorage.setItem(signatureKey, signature); } catch (_) { /* The in-memory signature still supports this session. */ }
@@ -109,12 +115,15 @@ export class FastcoinWalletService {
       throw new Error('Unlock the Nault wallet once to authorize Bitcoin peer discovery for this account');
     }
     block.signature = signature;
+    this.node.assertNetworkVerified();
     assertNotAborted();
     const work = await this.node.work(this.addresses.toTransport(account.publicKey), account.publicKey, previous, endpoint);
     assertNotAborted();
     this.assertEndpoint(endpoint);
+    this.node.assertNetworkVerified();
     block.work = work;
     assertNotAborted();
+    this.node.assertNetworkVerified();
     await this.node.announceBitcoinAccount(block, endpoint);
   }
 
