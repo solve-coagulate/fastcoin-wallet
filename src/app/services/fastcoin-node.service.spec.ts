@@ -4,7 +4,6 @@ import { FastcoinNodeService } from './fastcoin-node.service';
 import { AppSettingsService } from './app-settings.service';
 
 const apiEndpoint = 'http://127.0.0.1:45100';
-const electrumEndpoint = 'https://wallet.example/electrum';
 const account = 'nano_1111111111111111111111111111111111111111111111111111hifc8npp';
 const fastAccount = account.replace(/^nano_/, 'fast_');
 const txid = 'ab'.repeat(32);
@@ -14,7 +13,7 @@ describe('FastcoinNodeService', () => {
   let http: HttpTestingController;
   let appSettings: any;
   beforeEach(() => {
-    appSettings = { settings: { serverAPI: apiEndpoint, bitcoinElectrumAPI: electrumEndpoint,
+    appSettings = { settings: { serverAPI: apiEndpoint,
       serverWS: 'ws://127.0.0.1:45325', serverAuth: '', serverName: 'fastcoin', defaultRepresentative: null },
       saveAppSettings: jasmine.createSpy('saveAppSettings'),
       setAppSetting: (key: string, value: any) => { appSettings.settings[key] = value; } };
@@ -146,7 +145,6 @@ describe('FastcoinNodeService', () => {
     expect(appSettings.settings.serverName).toBe('fastcoin');
     expect(appSettings.settings.serverAPI).toBe('http://[::1]:45207');
     expect(appSettings.settings.serverWS).toBe('ws://[::1]:45208');
-    expect(appSettings.settings.bitcoinElectrumAPI).toBe(electrumEndpoint);
     expect(appSettings.saveAppSettings).toHaveBeenCalled();
     expect(() => service.useEndpointFromNodeLink('javascript:alert(1)')).toThrow();
   });

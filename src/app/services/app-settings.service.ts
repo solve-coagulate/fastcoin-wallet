@@ -7,12 +7,6 @@ export type WalletStore = 'localStorage'|'none';
 export type PoWSource = 'server'|'clientCPU'|'clientWebGL'|'best'|'custom';
 export type LedgerConnectionType = 'usb'|'bluetooth';
 
-function defaultBitcoinElectrumServers(): string {
-  if (environment.fastcoinBitcoinNetwork === 'mainnet') return 'ssl://electrum.mineracks.com:50002';
-  if (environment.fastcoinBitcoinNetwork === 'testnet4') return 'ssl://testnet4-electrum.mineracks.com:50002';
-  return '';
-}
-
 interface AppSettings {
   language: string;
   displayDenomination: string;
@@ -32,8 +26,6 @@ interface AppSettings {
   serverAPI: string | null;
   serverWS: string | null;
   serverAuth: string | null;
-  bitcoinElectrumAPI: string | null;
-  bitcoinElectrumServers: string;
   minimumReceive: string | null;
   walletVersion: number | null;
   lightModeEnabled: boolean;
@@ -63,8 +55,6 @@ export class AppSettingsService {
     serverAPI: environment.fastcoinNodeApi,
     serverWS: environment.fastcoinNodeWs,
     serverAuth: null,
-    bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
-    bitcoinElectrumServers: defaultBitcoinElectrumServers(),
     minimumReceive: '0.000001',
     walletVersion: 1,
     lightModeEnabled: false,
@@ -107,9 +97,6 @@ export class AppSettingsService {
       settings = JSON.parse(settingsStore);
     }
     this.settings = Object.assign(this.settings, settings);
-    if (!this.settings.bitcoinElectrumServers) {
-      this.settings.bitcoinElectrumServers = defaultBitcoinElectrumServers();
-    }
     // Fastcoin has no market-price feed yet. Never reuse a cached Nano quote.
     this.settings.displayCurrency = '';
 
@@ -214,8 +201,6 @@ export class AppSettingsService {
       serverAPI: environment.fastcoinNodeApi,
       serverWS: environment.fastcoinNodeWs,
       serverAuth: null,
-      bitcoinElectrumAPI: environment.bitcoinElectrumApi || null,
-      bitcoinElectrumServers: defaultBitcoinElectrumServers(),
       minimumReceive: '0.000001',
       walletVersion: 1,
       lightModeEnabled: false,

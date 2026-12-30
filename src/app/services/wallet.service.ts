@@ -15,7 +15,6 @@ import {LedgerService} from './ledger.service';
 import { NoPaddingZerosPipe } from 'app/pipes/no-padding-zeros.pipe';
 import { FastcoinNodeService } from './fastcoin-node.service';
 import { FastcoinWalletService } from './fastcoin-wallet.service';
-import { FastcoinElectrumService } from './fastcoin-electrum.service';
 
 export type WalletType = 'seed' | 'ledger' | 'privateKey' | 'expandedKey';
 
@@ -108,6 +107,7 @@ export class WalletService {
   storeKey = `nanovault-wallet`;
   readonly bitcoinDepositsUpdated$ = new Subject<{ account: string; candidates: any[]; loading: boolean; error: string }>();
   private bitcoinViewPolling = false;
+  private bitcoinView = '';
   private bitcoinLastPollScan = 0;
   private bitcoinDepositScans = new Map<string, Promise<void>>();
   private bitcoinDepositRescanRequested = new Set<string>();
@@ -161,8 +161,7 @@ export class WalletService {
     private noZerosPipe: NoPaddingZerosPipe,
     private notifications: NotificationService,
     private fastcoinNode: FastcoinNodeService,
-    private fastcoinWallet: FastcoinWalletService,
-    private fastcoinElectrum: FastcoinElectrumService) {
+    private fastcoinWallet: FastcoinWalletService) {
     this.websocket.connected$.subscribe(connected => {
       if (connected && this.wallet.accounts.length) this.refreshBitcoinDeposits();
     });
@@ -721,18 +720,23 @@ export class WalletService {
     this.wallet.bitcoinDeposits = [];
   }
 
-  /** Refresh Bitcoin history periodically without requiring node polling. */
+  /** Poll the node's Bitcoin verifier and refresh on a changed view or ledger catch-up. */
   async pollBitcoinDeposits(): Promise<void> {
-    if (this.bitcoinViewPolling || !this.wallet.accounts.length || this.appSettings.settings.serverName === 'offline'
-      || Date.now() - this.bitcoinLastPollScan < 60_000) return;
+    if (this.bitcoinViewPolling || !this.wallet.accounts.length || this.appSettings.settings.serverName === 'offline') return;
     this.bitcoinViewPolling = true;
     const scope = this.bitcoinDepositCacheKey('');
     try {
-      await this.refreshBitcoinDeposits();
+      const status = await this.fastcoinNode.bitcoinStatus();
       if (scope !== this.bitcoinDepositCacheKey('')) return;
-      this.bitcoinLastPollScan = Date.now();
+      const view = `${scope}:${status.revision}`;
+      if (view !== this.bitcoinView || Date.now() - this.bitcoinLastPollScan >= 60_000) {
+        this.bitcoinView = view;
+        this.bitcoinLastPollScan = Date.now();
+        await this.refreshBitcoinDeposits();
+      }
     } catch (error) {
       if (scope !== this.bitcoinDepositCacheKey('')) return;
+      this.bitcoinView = '';
       const message = error.message || 'Bitcoin verification is unavailable';
       for (const account of this.wallet.accounts) {
         if (account.bitcoinDepositError === message) continue;
@@ -756,7 +760,7 @@ export class WalletService {
     this.updateBitcoinPendingTotals();
   }
 
-  /** Request a P2P search for this account, then poll the node for returned candidates. */
+  /** Ask the selected node to discover Bitcoin deposits for this wallet account. */
   async searchBitcoinDeposits(accountID: string, onStatus?: (status: 'unlock' | 'search' | 'lookup') => void,
     signal?: AbortSignal): Promise<void> {
     const account = this.getWalletAccount(accountID);
@@ -834,9 +838,7 @@ export class WalletService {
         if (seenCursors.has(cursorKey)) throw new Error('Bitcoin deposit history cursor repeated');
         seenCursors.add(cursorKey);
         if (++pages > 256) throw new Error('Reached the bounded Bitcoin history scan limit');
-        const publicKey = this.util.account.getAccountPublicKey(account.id);
-        const result = await this.fastcoinElectrum.candidates(publicKey, cursor, this.fastcoinNode.config.bitcoinNetwork,
-          this.fastcoinNode.config.requiredConfirmations);
+        const result = await this.fastcoinNode.candidates(account.id, cursor);
         if (cacheKey !== this.bitcoinDepositCacheKey(account.id)) return false;
         if (revision !== undefined && revision !== result.revision) throw new Error('Bitcoin verification changed during discovery');
         revision = result.revision;

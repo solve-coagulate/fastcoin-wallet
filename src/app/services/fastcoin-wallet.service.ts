@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { UtilService } from './util.service';
 import { FastcoinAddressService } from './fastcoin-address.service';
 import { FastcoinNodeService } from './fastcoin-node.service';
-import { FastcoinCandidateCursor } from './fastcoin-electrum.service';
+import { FastcoinCandidateCursor } from './fastcoin-node.service';
 
 export interface FastcoinAccount { address: string; publicKey: string; keyPair: any; index: number; }
 

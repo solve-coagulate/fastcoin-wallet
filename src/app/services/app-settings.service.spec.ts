@@ -18,12 +18,4 @@ describe('AppSettingsService', () => {
     service.loadServerSettings();
     expect(service.settings.serverAPI).toBe('http://127.0.0.1:45100/custom');
   });
-
-  it('fills the Testnet4 Electrum default when older saved settings contain an empty provider list', () => {
-    const service: any = new AppSettingsService(null as any);
-    localStorage.setItem(service.storeKey, JSON.stringify({ language: 'en', serverName: 'fastcoin', bitcoinElectrumServers: '' }));
-    service.loadAppSettings();
-    expect(service.settings.bitcoinElectrumServers).toBe('ssl://testnet4-electrum.mineracks.com:50002');
-    localStorage.removeItem(service.storeKey);
-  });
 });

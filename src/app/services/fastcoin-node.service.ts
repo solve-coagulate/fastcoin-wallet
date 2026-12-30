@@ -3,10 +3,17 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { timeout } from 'rxjs/operators';
 import { Subject } from 'rxjs';
 import { AppSettingsService } from './app-settings.service';
-import { FastcoinBitcoinNetwork, FastcoinCandidateCursor, FastcoinCandidatePage } from './fastcoin-electrum.service';
 import { environment } from '../../environments/environment';
 
-export { FastcoinBitcoinNetwork } from './fastcoin-electrum.service';
+export type FastcoinBitcoinNetwork = 'mainnet' | 'regtest' | 'testnet4';
+export interface FastcoinCandidateCursor { historyOffset: number; historyOutputOffset: number; }
+export interface FastcoinCandidatePage {
+  candidates: any[];
+  next: FastcoinCandidateCursor;
+  hasMore: boolean;
+  requiredConfirmations: number;
+  revision: string;
+}
 
 export interface FastcoinConfig {
   bitcoinNetwork: FastcoinBitcoinNetwork;

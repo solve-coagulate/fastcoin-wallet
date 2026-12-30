@@ -5,7 +5,6 @@ import { autoUpdater } from 'electron-updater';
 import * as url from 'url';
 import * as path from 'path';
 import { initialize } from './lib/ledger';
-import { queryElectrumDepositHistory } from './lib/electrum';
 import * as settings from 'electron-settings';
 const log = require('electron-log');
 // Don't want errors to display when checking for update
@@ -15,8 +14,6 @@ let showUpdateErrors = false;
 let saveTimeout = null;
 let isDownloading = false;
 const nano_schemes = ['nano', 'nanorep', 'nanoseed', 'nanokey', 'nanosign', 'nanoprocess'];
-
-ipcMain.handle('fastcoin-electrum-history', async (_event, args) => queryElectrumDepositHistory(args));
 
 /**
  * By default, the logger writes logs to the following locations:
