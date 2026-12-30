@@ -1,0 +1,15 @@
+{
+  "/rpc": {
+    "target": "http://[::1]:28176",
+    "secure": false,
+    "changeOrigin": true,
+    "pathRewrite": { "^/rpc$": "/" }
+  },
+  "/ws": {
+    "target": "ws://[::1]:28078",
+    "secure": false,
+    "changeOrigin": true,
+    "ws": true,
+    "pathRewrite": { "^/ws$": "/" }
+  }
+}

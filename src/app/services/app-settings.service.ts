@@ -147,13 +147,18 @@ export class AppSettingsService {
 
   private useFastcoinServer(resetEndpoint: boolean): void {
     const endpoint = environment.fastcoinNodeApi;
+    const websiteEndpoint = endpoint.startsWith('/');
+    const oldLocalApi = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(?:28076|45100))?$/i;
+    const oldLocalWs = /^wss?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(?:28078|45101))?$/i;
     this.settings.serverName = 'fastcoin';
     // Migrate the previous local RPC defaults when switching the built-in
     // Fastcoin profile to the C++ testnet node's published ports.
-    if (resetEndpoint || !this.settings.serverAPI || this.settings.serverAPI === 'http://[::1]:45100') {
+    if (resetEndpoint || !this.settings.serverAPI || this.settings.serverAPI === 'http://[::1]:45100'
+      || (websiteEndpoint && oldLocalApi.test(this.settings.serverAPI))) {
       this.settings.serverAPI = endpoint;
     }
-    if (resetEndpoint || !this.settings.serverWS || this.settings.serverWS === 'ws://[::1]:45101') {
+    if (resetEndpoint || !this.settings.serverWS || this.settings.serverWS === 'ws://[::1]:45101'
+      || (websiteEndpoint && oldLocalWs.test(this.settings.serverWS))) {
       this.settings.serverWS = environment.fastcoinNodeWs;
     }
   }

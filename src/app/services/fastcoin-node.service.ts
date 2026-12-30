@@ -85,13 +85,19 @@ export class FastcoinNodeService {
   }
 
   static websocketFor(endpoint: string, advertisedPort?: number): string {
-    const ws = new URL(endpoint);
+    const relativeEndpoint = endpoint.startsWith('/');
+    const ws = new URL(endpoint, window.location.origin);
     ws.protocol = ws.protocol === 'https:' ? 'wss:' : 'ws:';
     if (advertisedPort !== undefined) {
       if (!Number.isInteger(advertisedPort) || advertisedPort < 1 || advertisedPort > 65535) {
         throw new Error('Node returned an invalid WebSocket port');
       }
       ws.port = String(advertisedPort);
+    } else if (relativeEndpoint) {
+      ws.pathname = '/ws';
+      ws.search = '';
+      ws.hash = '';
+      ws.port = '';
     } else {
       const port = Number(ws.port || (ws.protocol === 'wss:' ? 443 : 80));
       const standardPorts: { [api: number]: number } = { 18076: 18078, 28076: 28078 };

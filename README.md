@@ -18,6 +18,13 @@ Build the mainnet-profile browser bundle with `npm ci` followed by
 build; the default endpoints are loopback addresses and will refer to the
 viewer’s own machine.
 
+For the public Testnet4 website profile, build with
+`npm run wallet:build-website`. It uses same-origin `/rpc` and `/ws` paths;
+the web server must reverse proxy those paths to the node's loopback public
+wallet API (port 28176) and Testnet4 WebSocket listener (port 28078). During
+local development, `npm run wallet:website` applies `proxy.conf.json` for the
+same routes.
+
 This is an independent fork. The upstream Nault project and its documentation
 below describe the wallet baseline, not Fastcoin network operations.
 
