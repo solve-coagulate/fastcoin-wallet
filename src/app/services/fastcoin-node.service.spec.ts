@@ -125,6 +125,7 @@ describe('FastcoinNodeService', () => {
 
   it('uses standard Nault API authorization only for a non-loopback node', async () => {
     localStorage.setItem('nanovault-appsettings', JSON.stringify({ serverAuth: 'Bearer fastcoin-token' }));
+    appSettings.settings.serverAuth = 'Bearer fastcoin-token';
     const local = service.process({ type: 'state' }, 'open');
     const localReq = http.expectOne(apiEndpoint);
     expect(localReq.request.headers.has('Authorization')).toBe(false);
@@ -138,6 +139,14 @@ describe('FastcoinNodeService', () => {
     expect(remoteReq.request.headers.get('Authorization')).toBe('Bearer fastcoin-token');
     remoteReq.flush(JSON.stringify({ hash: txid }));
     await remote;
+  });
+
+  it('treats C++ peer-only deposit results as incomplete until the provider scan completes', async () => {
+    await verifyRegtestProfile();
+    const request = service.candidates(account);
+    http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_available: false,
+      local_scan_complete: true, provider_scan_complete: false, deposits: [] }));
+    expect(await request).toEqual(jasmine.objectContaining({ complete: false, providersConfigured: false }));
   });
 
   it('keeps both services offline in Nault Offline Mode', async () => {

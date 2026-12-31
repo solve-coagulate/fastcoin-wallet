@@ -6,6 +6,9 @@ import {FastcoinNodeService} from './fastcoin-node.service';
 @Injectable()
 export class WebsocketService {
 
+  private readonly confirmationAccountLimit = 4096;
+  private readonly confirmationAccountBatchSize = 512;
+
   keepaliveTimeout = 60 * 1000;
   reconnectTimeout = 5 * 1000;
 
@@ -65,9 +68,7 @@ export class WebsocketService {
       this.connected$.next(true);
 
       if (this.subscribedAccounts.length) {
-        ws.send(JSON.stringify({ action: 'subscribe', topic: 'confirmation', options: {
-          accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
-        } }));
+        this.sendFullConfirmationSubscription(ws);
       }
 
       if (!this.keepaliveSet) {
@@ -125,39 +126,49 @@ export class WebsocketService {
 
 
   subscribeAccounts(accountIDs: string[]) {
+    const added = [];
     accountIDs.forEach(account => {
-      if (this.subscribedAccounts.indexOf(account) === -1) {
+      if (this.subscribedAccounts.indexOf(account) === -1
+        && this.subscribedAccounts.length < this.confirmationAccountLimit) {
         this.subscribedAccounts.push(account); // Keep a unique list of subscriptions for reconnecting
+        added.push(account);
       }
     });
-    const event = {
-      action: 'subscribe',
-      topic: 'confirmation',
-      options: {
-        accounts: this.subscribedAccounts.map(account => this.transportAccount(account))
-      }
-    };
-    if (!this.socket.connected) {
-      return;
-    }
-    this.socket.ws.send(JSON.stringify(event));
+    if (!this.socket.connected || !added.length) return;
+    if (this.subscribedAccounts.length === added.length) this.sendFullConfirmationSubscription(this.socket.ws);
+    else this.sendAccountUpdates(this.socket.ws, 'accounts_add', added);
   }
 
   unsubscribeAccounts(accountIDs: string[]) {
+    const removed = [];
     accountIDs.forEach(account => {
       const existingIndex = this.subscribedAccounts.indexOf(account);
       if (existingIndex !== -1) {
         this.subscribedAccounts.splice(existingIndex, 1); // Remove from our internal subscription list
+        removed.push(account);
       }
     });
-    // The server replaces the full topic filter on subscribe, so refresh it
-    // with the remaining accounts. If none remain, remove the topic itself.
-    if (this.socket.connected) {
-      const event = this.subscribedAccounts.length ? {
-        action: 'subscribe', topic: 'confirmation',
-        options: { accounts: this.subscribedAccounts.map(account => this.transportAccount(account)) }
-      } : { action: 'unsubscribe', topic: 'confirmation' };
-      this.socket.ws.send(JSON.stringify(event));
+    if (!this.socket.connected || !removed.length) return;
+    if (!this.subscribedAccounts.length) {
+      this.socket.ws.send(JSON.stringify({ action: 'unsubscribe', topic: 'confirmation' }));
+    } else {
+      this.sendAccountUpdates(this.socket.ws, 'accounts_del', removed);
+    }
+  }
+
+  private sendFullConfirmationSubscription(ws: WebSocket) {
+    const accounts = this.subscribedAccounts;
+    const firstBatch = accounts.slice(0, this.confirmationAccountBatchSize)
+      .map(account => this.transportAccount(account));
+    ws.send(JSON.stringify({ action: 'subscribe', topic: 'confirmation', options: { accounts: firstBatch } }));
+    this.sendAccountUpdates(ws, 'accounts_add', accounts.slice(firstBatch.length));
+  }
+
+  private sendAccountUpdates(ws: WebSocket, field: 'accounts_add' | 'accounts_del', accounts: string[]) {
+    for (let offset = 0; offset < accounts.length; offset += this.confirmationAccountBatchSize) {
+      const batch = accounts.slice(offset, offset + this.confirmationAccountBatchSize)
+        .map(account => this.transportAccount(account));
+      ws.send(JSON.stringify({ action: 'update', topic: 'confirmation', options: { [field]: batch } }));
     }
   }
 

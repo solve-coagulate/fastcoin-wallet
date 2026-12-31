@@ -308,8 +308,7 @@ export class FastcoinNodeService {
     const cppResponse = Object.prototype.hasOwnProperty.call(response, 'providers_available');
     const providersConfigured = this.boolean(cppResponse ? response.providers_available : response.providers_configured);
     const complete = cppResponse
-      ? this.boolean(response.local_scan_complete)
-        && (!providersConfigured || this.boolean(response.provider_scan_complete))
+      ? this.boolean(response.local_scan_complete) && this.boolean(response.provider_scan_complete)
       : (Object.prototype.hasOwnProperty.call(response, 'history_complete')
         ? this.boolean(response.history_complete) : !providersConfigured)
         && !this.boolean(response.truncated);

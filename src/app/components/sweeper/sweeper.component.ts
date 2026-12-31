@@ -42,10 +42,6 @@ export class SweeperComponent implements OnInit {
   privKey = '';
   previous = '';
   subType = '';
-  blocks = [];
-  keys = [];
-  keyCount = 0;
-  pendingCallback = null;
   totalSwept = '0';
   customAccountSelected = this.accounts.length === 0;
 
@@ -247,7 +243,7 @@ export class SweeperComponent implements OnInit {
   }
 
   // Process final send block
-  async processSend(privKey, previous, sendCallback) {
+  async processSend(privKey, previous) {
     const pubKey = nanocurrency.derivePublicKey(privKey);
     const address = nanocurrency.deriveAddress(pubKey, {useNanoPrefix: true});
 
@@ -276,26 +272,18 @@ export class SweeperComponent implements OnInit {
         this.appendLog('Funds transferred ' + (nanoAmountSent ? ('(Ӿ' + nanoAmountSent.toString(10) + ')') : '') + ': ' + data.hash);
         console.log(this.adjustedBalance + ' raw transferred to ' + this.destinationAccount);
       } else {
-        this.notificationService.sendWarning(`Failed processing block.`);
-        this.appendLog('Failed processing block: ' + data.error);
+        throw new Error(data.error || 'Failed processing send block');
       }
-      sendCallback();
     } else {
-      this.notificationService.sendError(`The destination address is not valid.`);
-      sendCallback();
+      throw new Error('The destination address is not valid.');
     }
   }
 
-  // For each pending block
-  async processPending(blocks, keys, keyCount) {
-    const key = keys[keyCount];
-    this.blocks = blocks;
-    this.keys = keys;
-    this.keyCount = keyCount;
-    this.adjustedBalance = this.util.big.add(this.adjustedBalance, blocks[key].amount);
-
-    // generate local work
-    try {
+  // Receive each pending block in order and return the resulting frontier.
+  async processPending(blocks, keys) {
+    for (let keyCount = 0; keyCount < keys.length; keyCount++) {
+      const key = keys[keyCount];
+      this.adjustedBalance = this.util.big.add(this.adjustedBalance, blocks[key].amount);
       this.appendLog('Started generating PoW...');
 
       // determine input work hash depending if open block or receive block
@@ -318,88 +306,50 @@ export class SweeperComponent implements OnInit {
       const data = await this.api.process(block.block, this.subType === 'open' ? TxType.open : TxType.receive);
       if (data.hash) {
         this.appendLog('Processed pending: ' + data.hash);
-
-        // continue with the next pending
-        this.keyCount += 1;
-        if (this.keyCount < this.keys.length) {
-          // if last block was open, the next one will be a receive
-          if (this.subType === 'open') {
-            this.subType = 'receive';
-          }
-          this.processPending(this.blocks, this.keys, this.keyCount);
-        } else { // all pending done, now we process the final send block
-          this.appendLog('All pending processed!');
-          this.pendingCallback(this.previous);
-        }
+        this.previous = data.hash;
+        if (this.subType === 'open') this.subType = 'receive';
       } else {
-        this.notificationService.sendWarning(`Failed processing block`);
-        this.appendLog('Failed processing block: ' + data.error);
+        throw new Error(data.error || 'Failed processing pending block');
       }
-    } catch (error) {
-      if (error.message === 'invalid_hash') {
-        this.notificationService.sendError(`Block hash must be 64 character hex string`);
-      } else {
-        this.notificationService.sendError(`An unknown error occurred while generating PoW`);
-        console.log('An unknown error occurred while generating PoW' + error);
-      }
-      this.sweeping = false;
-      return;
     }
+    this.appendLog('All pending processed!');
+    return this.previous;
   }
 
-  // Create pending blocks based on current balance and previous block (or start with an open block)
-  async createPendingBlocks(privKey, address, balance, previous, subType, callback, accountCallback) {
+  // Receive up to the selected pending limit, then transfer the account balance.
+  async createPendingBlocks(privKey, address, balance, previous, subType) {
     this.privKey = privKey;
     this.previous = previous;
     this.subType = subType;
-    this.pendingCallback = callback;
-    // check for pending first
-    let data = null;
-    if (this.appSettings.settings.minimumReceive) {
-      const minAmount = this.util.nano.mnanoToRaw(this.appSettings.settings.minimumReceive).toString(10);
-      if (this.appSettings.settings.pendingOption === 'amount') {
-        data = await this.api.pendingLimitSorted(address, this.maxIncoming, minAmount);
+    if (Number(this.maxIncoming) > 0) {
+      let data = null;
+      if (this.appSettings.settings.minimumReceive) {
+        const minAmount = this.util.nano.mnanoToRaw(this.appSettings.settings.minimumReceive).toString(10);
+        if (this.appSettings.settings.pendingOption === 'amount') {
+          data = await this.api.pendingLimitSorted(address, this.maxIncoming, minAmount);
+        } else {
+          data = await this.api.pendingLimit(address, this.maxIncoming, minAmount);
+        }
       } else {
-        data = await this.api.pendingLimit(address, this.maxIncoming, minAmount);
+        if (this.appSettings.settings.pendingOption === 'amount') {
+          data = await this.api.pendingSorted(address, this.maxIncoming);
+        } else {
+          data = await this.api.pending(address, this.maxIncoming);
+        }
       }
 
-    } else {
-      if (this.appSettings.settings.pendingOption === 'amount') {
-        data = await this.api.pendingSorted(address, this.maxIncoming);
-      } else {
-        data = await this.api.pending(address, this.maxIncoming);
-      }
-    }
-
-    // if there are any pending, process them
-    if (data.blocks && Object.keys(data.blocks).length > 0) {
-      // sum all raw amounts
-      let raw = '0';
-      Object.keys(data.blocks).forEach(function(key) {
-        raw = this.util.big.add(raw, data.blocks[key].amount);
-      }.bind(this));
-      const nanoAmount = this.util.nano.rawToMnano(raw);
-      const pending = {count: Object.keys(data.blocks).length, raw: raw, XNO: nanoAmount, blocks: data.blocks};
-      const row = 'Found ' + pending.count + ' pending containing total ' + pending.XNO + ' XNO';
-      this.appendLog(row);
-
-      // create receive blocks for all pending
-      const keys = [];
-      // create an array with all keys to be used recurively
-      Object.keys(pending.blocks).forEach(function(key) {
-        keys.push(key);
-      });
-
-      this.processPending(pending.blocks, keys, 0);
-    } else { // no pending, create final block directly
-      if (parseInt(this.adjustedBalance, 10) > 0) {
-        this.processSend(this.privKey, this.previous, () => {
-          accountCallback(); // tell that we are ok to continue with next step
-        });
-      } else {
-        accountCallback(); // tell that we are ok to continue with next step
+      if (data && data.error) throw new Error(data.error);
+      const blocks = data && data.blocks ? data.blocks : {};
+      const keys = Object.keys(blocks);
+      if (keys.length) {
+        let raw = '0';
+        keys.forEach(key => { raw = this.util.big.add(raw, blocks[key].amount); });
+        const nanoAmount = this.util.nano.rawToMnano(raw);
+        this.appendLog(`Found ${keys.length} pending containing total ${nanoAmount} XNO`);
+        await this.processPending(blocks, keys);
       }
     }
+    if (parseInt(this.adjustedBalance, 10) > 0) await this.processSend(this.privKey, this.previous);
   }
 
   // Process an account
@@ -439,25 +389,15 @@ export class SweeperComponent implements OnInit {
     }
     if (validResponse) {
       // create and publish all pending
-      await this.createPendingBlocks(privKey, address, balance, previous, subType, function(previous_) {
-        // the previous is the last received block and will be used to create the final send block
-        if (parseInt(this.adjustedBalance, 10) > 0) {
-          this.processSend(privKey, previous_, () => {
-            accountCallback();
-          });
-        } else {
-          accountCallback();
-        }
-      }.bind(this), () => {
-        accountCallback();
-      });
+      await this.createPendingBlocks(privKey, address, balance, previous, subType);
+      accountCallback();
     } else {
       this.notificationService.sendError(`Bad RPC response. Please try again.`);
       accountCallback();
     }
     } catch (error) {
       const message = error && error.message ? error.message : 'Unable to read pending FAST transfers';
-      this.appendLog('Failed reading account state: ' + message);
+      this.appendLog('Skipping account after failure: ' + message);
       this.notificationService.sendError(message);
       accountCallback();
     }
