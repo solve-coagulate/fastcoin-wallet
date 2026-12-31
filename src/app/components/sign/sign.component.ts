@@ -581,7 +581,7 @@ export class SignComponent implements OnInit {
 
     // Validate that frontier is still the same and the previous balance is correct
     if (this.txType !== TxType.open) {
-      const accountInfo = await this.api.accountInfo(this.signatureAccount);
+      const accountInfo = await this.api.accountInfo(this.signatureAccount, '', false);
       if ('frontier' in accountInfo && accountInfo.frontier !== this.currentBlock.previous) {
         this.confirmingTransaction = false;
         return this.notificationService.sendError('The block can\'t be processed because the account frontier has changed!', {length: 0});

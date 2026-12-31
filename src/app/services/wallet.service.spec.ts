@@ -216,4 +216,30 @@ describe('WalletService', () => {
     expect(receives.canClaim(completed[0])).toBeTrue();
   });
 
+  it('preserves unmatched deposits as stale when peer-only Rust history is incomplete', async () => {
+    const accountID = 'nano_' + 'a'.repeat(60);
+    const previous = { txid: 'd'.repeat(64), vout: 0, output_value_satoshis: '1000', claimable: true };
+    const found = { txid: 'c'.repeat(64), vout: 1, output_value_satoshis: '2000', claimable: true };
+    const account: any = { id: accountID, bitcoinDeposits: [previous], bitcoinPending: new BigNumber('0.00001'),
+      bitcoinDepositsStale: false, bitcoinDepositError: '', bitcoinDepositScope: '' };
+    const candidates = jasmine.createSpy('candidates').and.resolveTo({ candidates: [found], hasMore: false,
+      complete: false, next: { historyOffset: 0, historyOutputOffset: 0 }, revision: 'peer:1' });
+    const wallet: any = Object.create(WalletService.prototype);
+    Object.assign(wallet, {
+      fastcoinNode: { config: { bitcoinNetwork: 'testnet4', networkId: 'b'.repeat(64) }, candidates },
+      wallet: { accounts: [account] }, claimedBitcoinDepositTxids: new Map(),
+      notifications: { sendInfo: jasmine.createSpy('sendInfo') },
+      bitcoinDepositsUpdated$: { next: jasmine.createSpy('next') }
+    });
+    account.bitcoinDepositScope = wallet.bitcoinDepositCacheKey(accountID);
+    spyOn(wallet, 'cacheBitcoinDeposits');
+
+    expect(await wallet.refreshBitcoinDepositAccount(account)).toBeFalse();
+    expect(account.bitcoinDeposits).toEqual([
+      jasmine.objectContaining({ txid: previous.txid, stale: true }),
+      jasmine.objectContaining({ txid: found.txid, stale: false })
+    ]);
+    expect(account.bitcoinDepositsStale).toBeTrue();
+  });
+
 });

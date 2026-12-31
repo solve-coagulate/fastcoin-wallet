@@ -1474,7 +1474,7 @@ export class WalletService {
   async getAccountsDetails(): Promise<WalletApiAccount[]> {
     return await Promise.all(
       this.wallet.accounts.map(account =>
-        this.api.accountInfo(account.id)
+        this.api.accountInfo(account.id, '', false)
           .then(res => {
             try {
               res.id = account.id;

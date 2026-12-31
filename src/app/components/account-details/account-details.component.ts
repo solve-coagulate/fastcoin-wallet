@@ -44,6 +44,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
   addressBookEntry: any = null;
   account: any = {};
   accountLoadError = '';
+  pendingLoadError = '';
   accountID = '';
 
   walletAccount = null;
@@ -460,6 +461,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
     this.clearAccountVars();
     this.accountLoadError = '';
+    this.pendingLoadError = '';
     this.loadingAccountDetails = true;
 
     // Fastcoin addresses use a distinct UI prefix while retaining Nano-compatible
@@ -476,7 +478,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.fastcoinWalletAccount = this.walletAccount || { id: accountID, index: null };
 
     try {
-      this.account = await this.api.accountInfo(accountID);
+      this.account = await this.api.accountInfo(accountID, '', false);
     } catch (err) {
       if (accountID !== this.accountID) { this.onAccountDetailsLoadDone(); return; }
       this.account = {};
@@ -507,8 +509,9 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
     this.updateRepresentativeInfo();
 
-    // If there is a pending balance, or the account is not opened yet, load pending transactions
-    if ((!this.account.error && this.account.pending > 0) || this.account.error) {
+    // Receivable totals are omitted from account_info to keep confirmed state usable
+    // when a bounded pending scan is incomplete. Fetch pending transactions separately.
+    {
       // Take minimum receive into account
       let pendingBalance = '0';
       let pending;
@@ -525,11 +528,8 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
         }
       } catch (err) {
         if (accountID !== this.accountID) { this.onAccountDetailsLoadDone(); return; }
-        this.accountLoadError = err && err.message ? `Unable to load pending FAST transfers: ${err.message}` : 'Unable to load pending FAST transfers. Retry to continue.';
+        this.pendingLoadError = err && err.message ? `Unable to load all pending FAST transfers: ${err.message}` : 'Unable to load all pending FAST transfers. Retry to continue.';
         this.loadingIncomingTxList = false;
-        this.loadingAccountDetails = false;
-        this.onAccountDetailsLoadDone();
-        return;
       }
 
       if (accountID !== this.accountID) {
@@ -575,9 +575,6 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
       }
 
       this.account.pending = pendingBalance;
-    } else {
-      // Unset variable that may still be set to true from old request
-      this.loadingIncomingTxList = false;
     }
 
     // If the account doesnt exist, set the pending balance manually
@@ -971,7 +968,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     // const accountInfo = await this.walletService.walletApi.accountInfo(this.toAccountID);
     this.toAccountStatus = null;
     if (this.util.account.isValidAccount(this.toAccountID)) {
-      const accountInfo = await this.api.accountInfo(this.toAccountID);
+      const accountInfo = await this.api.accountInfo(this.toAccountID, '', false);
       if (accountInfo.error) {
         if (accountInfo.error === 'Account not found') {
           this.toAccountStatus = 1;
@@ -1091,8 +1088,8 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
 
     this.qrCodeImageBlock = null;
 
-    const from = await this.api.accountInfo(this.accountID);
-    const to = await this.api.accountInfo(this.toAccountID);
+    const from = await this.api.accountInfo(this.accountID, '', false);
+    const to = await this.api.accountInfo(this.toAccountID, '', false);
     if (!from) return this.notifications.sendError(`From account not found`);
 
     from.balanceBN = new BigNumber(from.balance || 0);
@@ -1164,7 +1161,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     const modal = UIkit.modal('#receive-modal');
     modal.show();
 
-    const toAcct = await this.api.accountInfo(this.accountID);
+    const toAcct = await this.api.accountInfo(this.accountID, '', false);
 
     const openEquiv = !toAcct || !toAcct.frontier; // if open block
 
@@ -1235,7 +1232,7 @@ export class AccountDetailsComponent implements OnInit, OnDestroy {
     this.blockHash = null;
     this.qrString = null;
 
-    const account = await this.api.accountInfo(this.accountID);
+    const account = await this.api.accountInfo(this.accountID, '', false);
 
     if (!account || !('frontier' in account)) return this.notifications.sendError(`Account must be opened first!`);
 

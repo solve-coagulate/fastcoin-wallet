@@ -24,6 +24,7 @@ import { FastcoinNodeService } from './services/fastcoin-node.service';
   styleUrls: ['./app.component.less']
 })
 export class AppComponent implements OnInit {
+  private nodeProfileSyncInFlight = false;
 
   constructor(
     public walletService: WalletService,
@@ -144,7 +145,23 @@ export class AppComponent implements OnInit {
     this.workPool.loadWorkCache();
 
     await this.walletService.loadStoredWallet();
+    this.fastcoinNode.profileUpdated.subscribe(() => {
+      if (this.fastcoinNode.hasVerifiedNetwork) {
+        this.walletService.reloadBalances().catch(error => {
+          console.warn('Unable to refresh wallet balances after node verification', error);
+        });
+      }
+    });
     setInterval(() => this.walletService.pollBitcoinDeposits(), 5000);
+    setInterval(() => {
+      if (!this.fastcoinNode.hasVerifiedNetwork && !this.nodeProfileSyncInFlight
+          && (this.settings.settings.serverName === 'fastcoin' || this.settings.settings.serverName === 'custom')) {
+        this.nodeProfileSyncInFlight = true;
+        this.fastcoinNode.syncNodeProfile().catch(error => {
+          console.warn('Unable to verify Fastcoin node profile; will retry', error);
+        }).finally(() => this.nodeProfileSyncInFlight = false);
+      }
+    }, 5000);
     // Subscribe to any transaction tracking
     for (const entry of this.addressBook.addressBook) {
       if (entry.trackTransactions) {
@@ -167,7 +184,14 @@ export class AppComponent implements OnInit {
       this.wallet.selectedAccount = currentUpdatedAccount;
     }
 
-    await this.walletService.reloadBalances();
+    try {
+      await this.walletService.reloadBalances();
+    } catch (error) {
+      // A failed public network check must not skip wallet locking and other
+      // startup handlers. The profile poll above retries and refreshes balances
+      // after the node verifies successfully.
+      console.warn('Unable to refresh wallet balances during startup', error);
+    }
 
     // Workaround fix for github pages when Nault is refreshed (or externally linked) and there is a subpath for example to the send screen.
     // This data is saved from the 404.html page

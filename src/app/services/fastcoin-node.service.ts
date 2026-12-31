@@ -42,11 +42,18 @@ export class FastcoinNodeService {
   };
   config: FastcoinConfig = this.loadConfig();
   private profileRequest = 0;
+  private profileSyncKey?: string;
+  private profileSyncPromise?: Promise<void>;
   nodeVendor = '';
-  private verifiedProfile?: { endpoint: string; config: FastcoinConfig };
+  private verifiedProfile?: { endpoint: string; config: FastcoinConfig; key: string };
   constructor(private http: HttpClient, private appSettings: AppSettingsService) {}
 
   get endpoint(): string { return this.appSettings.settings.serverAPI || environment.fastcoinNodeApi; }
+
+  private currentProfileKey(): string {
+    return JSON.stringify({ endpoint: this.endpoint, serverName: this.appSettings.settings.serverName,
+      serverAuth: this.appSettings.settings.serverAuth || '' });
+  }
 
   get homeUrl(): string {
     try { return localStorage.getItem('fastcoin-node-home-url-v1') || ''; }
@@ -220,7 +227,8 @@ export class FastcoinNodeService {
 
   private currentProfile() {
     const profile = this.verifiedProfile;
-    return profile && profile.endpoint === this.endpoint && profile.config === this.config ? profile : undefined;
+    return profile && profile.endpoint === this.endpoint && profile.key === this.currentProfileKey()
+      && profile.config === this.config ? profile : undefined;
   }
 
   private requireCurrentProfile() {
@@ -233,10 +241,37 @@ export class FastcoinNodeService {
   /** Adopt the chain settings and optional representative from the Fastcoin ledger endpoint. */
   async syncNodeProfile(setDefaultRepresentative = false): Promise<void> {
     const endpoint = this.endpoint;
-    const request = ++this.profileRequest;
-    this.invalidateVerifiedProfile();
+    const key = this.currentProfileKey();
+    let profileSync = this.profileSyncPromise;
+    if (!profileSync || this.profileSyncKey !== key) {
+      const request = ++this.profileRequest;
+      this.invalidateVerifiedProfile();
+      profileSync = this.loadNodeProfile(endpoint, request, key);
+      this.profileSyncPromise = profileSync;
+      this.profileSyncKey = key;
+      profileSync.then(() => {
+        if (this.profileSyncPromise === profileSync) {
+          this.profileSyncPromise = undefined;
+          this.profileSyncKey = undefined;
+        }
+      }, () => {
+        if (this.profileSyncPromise === profileSync) {
+          this.profileSyncPromise = undefined;
+          this.profileSyncKey = undefined;
+        }
+      });
+    }
+    await profileSync;
+    if (key !== this.currentProfileKey() || !this.currentProfile()) return;
+    const representative = this.config.representative;
+    if (setDefaultRepresentative || (representative && !this.appSettings.settings.defaultRepresentative)) {
+      this.appSettings.setAppSetting('defaultRepresentative', representative ? representative.replace(/^fast_/, 'nano_') : null);
+    }
+  }
+
+  private async loadNodeProfile(endpoint: string, request: number, key: string): Promise<void> {
     const data = await this.post({ action: 'version' }, endpoint, 5000);
-    if (request !== this.profileRequest || endpoint !== this.endpoint) return;
+    if (request !== this.profileRequest || key !== this.currentProfileKey()) return;
     if (data.error) throw new Error(data.error);
     if (environment.production && !environment.desktop && this.appSettings.settings.serverName === 'fastcoin'
       && (data.bitcoin_network !== environment.fastcoinBitcoinNetwork
@@ -256,10 +291,7 @@ export class FastcoinNodeService {
       ? data.node_representative.replace(/^nano_/, 'fast_') : configuredRepresentative;
     this.saveConfig({ bitcoinNetwork: data.bitcoin_network, networkId: data.network_identifier,
       representative, requiredConfirmations: confirmations });
-    this.verifiedProfile = { endpoint, config: this.config };
-    if (setDefaultRepresentative || (representative && !this.appSettings.settings.defaultRepresentative)) {
-      this.appSettings.setAppSetting('defaultRepresentative', representative ? representative.replace(/^fast_/, 'nano_') : null);
-    }
+    this.verifiedProfile = { endpoint, config: this.config, key };
     this.profileUpdated.next();
   }
 
@@ -278,8 +310,8 @@ export class FastcoinNodeService {
     const complete = cppResponse
       ? this.boolean(response.local_scan_complete)
         && (!providersConfigured || this.boolean(response.provider_scan_complete))
-      : (!providersConfigured || (Object.prototype.hasOwnProperty.call(response, 'history_complete')
-        ? this.boolean(response.history_complete) : true))
+      : (Object.prototype.hasOwnProperty.call(response, 'history_complete')
+        ? this.boolean(response.history_complete) : !providersConfigured)
         && !this.boolean(response.truncated);
     if (!Array.isArray(response.deposits)) throw new Error('Node returned an invalid Bitcoin deposit list');
     const requiredValue = cppResponse ? requiredConfirmations : response.required_confirmations;
@@ -371,8 +403,7 @@ export class FastcoinNodeService {
     if (body.action !== 'version' && this.requiresPinnedNetworkVerification && !this.hasVerifiedNetwork) {
       return Promise.reject(new Error('The built-in Fastcoin node has not passed the website network check'));
     }
-    let auth = '';
-    try { auth = JSON.parse(localStorage.getItem('nanovault-appsettings') || '{}').serverAuth || ''; } catch (_) { /* Ignore invalid optional settings */ }
+    const auth = this.appSettings.settings.serverAuth || '';
     const options: any = { responseType: 'text' };
     let loopback = false;
     try { loopback = ['localhost', '127.0.0.1', '::1'].includes(new URL(endpoint).hostname.toLowerCase().replace(/^\[|\]$/g, '')); } catch (_) { /* Standard settings validates the URL. */ }

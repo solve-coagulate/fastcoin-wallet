@@ -372,7 +372,7 @@ export class SweeperComponent implements OnInit {
     }
 
     // if there are any pending, process them
-    if (data.blocks) {
+    if (data.blocks && Object.keys(data.blocks).length > 0) {
       // sum all raw amounts
       let raw = '0';
       Object.keys(data.blocks).forEach(function(key) {
@@ -409,6 +409,8 @@ export class SweeperComponent implements OnInit {
       return;
     }
 
+    try {
+
     this.pubKey = nanocurrency.derivePublicKey(privKey);
     const address = nanocurrency.deriveAddress(this.pubKey, {useNanoPrefix: true});
 
@@ -420,7 +422,7 @@ export class SweeperComponent implements OnInit {
     let subType = 'open';
 
     // retrive from RPC
-    const accountInfo = await this.api.accountInfo(address);
+    const accountInfo = await this.api.accountInfo(address, '', false);
     let validResponse = false;
     // if frontier is returned it means the account has been opened and we create a receive block
     if (accountInfo.frontier) {
@@ -437,7 +439,7 @@ export class SweeperComponent implements OnInit {
     }
     if (validResponse) {
       // create and publish all pending
-      this.createPendingBlocks(privKey, address, balance, previous, subType, function(previous_) {
+      await this.createPendingBlocks(privKey, address, balance, previous, subType, function(previous_) {
         // the previous is the last received block and will be used to create the final send block
         if (parseInt(this.adjustedBalance, 10) > 0) {
           this.processSend(privKey, previous_, () => {
@@ -451,6 +453,12 @@ export class SweeperComponent implements OnInit {
       });
     } else {
       this.notificationService.sendError(`Bad RPC response. Please try again.`);
+      accountCallback();
+    }
+    } catch (error) {
+      const message = error && error.message ? error.message : 'Unable to read pending FAST transfers';
+      this.appendLog('Failed reading account state: ' + message);
+      this.notificationService.sendError(message);
       accountCallback();
     }
   }

@@ -280,6 +280,7 @@
     <div class="uk-overflow-hidden">
 
       <div *ngIf="walletAccount?.bitcoinDepositError" class="uk-alert-warning" role="status">{{walletAccount.bitcoinDepositError}}</div>
+      <div *ngIf="pendingLoadError" class="uk-alert-warning" role="status">{{pendingLoadError}}</div>
       <div class="transactions-list-mobile only-on-small-viewports">
         <div class="rounded-area" *ngFor="let deposit of fastcoinDeposits; trackBy: bitcoinReceives.trackDeposit">
           <div><strong>Bitcoin deposit</strong> <span class="uk-text-muted">· {{deposit.confirmations + ' / ' + deposit.required_confirmations + ' confirmations · ' + bitcoinReceives.status(deposit)}}</span></div>
@@ -331,7 +332,7 @@
           <div style="text-align: center;"><span class="uk-margin-right" uk-spinner></span> {{ 'account-details.loading-transactions' | transloco }}</div>
         </div>
         <ng-template #notLoadingTransactionsMobile>
-          <div class="rounded-area interactable" *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length">
+          <div class="rounded-area interactable" *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length && !pendingLoadError">
             <div style="text-align: center;">{{ 'account-details.no-transactions' | transloco }}</div>
           </div>
           <div class="rounded-area interactable more-results" (click)="loadMore()" *ngIf="accountHistory.length + 1 >= pageSize && pageSize <= maxPageSize">
@@ -532,7 +533,7 @@
           <td colspan="4" style="text-align: center;"><span class="uk-margin-right" uk-spinner></span> {{ 'account-details.loading-transactions' | transloco }}</td>
         </tr>
         <ng-template #notLoadingTransactions>
-          <tr *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length">
+          <tr *ngIf="!accountHistory.length && !pendingBlocks.length && !fastcoinDeposits.length && !pendingLoadError">
             <td colspan="4" style="text-align: center;">{{ 'account-details.no-transactions' | transloco }}</td>
           </tr>
           <tr *ngIf="accountHistory.length + 1 >= pageSize && pageSize <= maxPageSize">

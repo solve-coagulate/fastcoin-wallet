@@ -98,7 +98,7 @@ describe('FastcoinNodeService', () => {
       truncated: false, required_confirmations: 1008, deposits: [{ txid, height: '10', confirmations: '1008',
         status: 'verified', claimable: true, outputs: [{ vout: '0', satoshis: '1200', claimed_by: null }] }] }));
     await expectAsync(peerOnly).toBeResolvedTo(jasmine.objectContaining({
-      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: false,
+      candidates: [jasmine.objectContaining({ claimable: true })], providersConfigured: false, complete: false,
     }));
     const wrongMaturity = service.candidates(account);
     http.expectOne(apiEndpoint).flush(JSON.stringify({ providers_configured: true, history_complete: true,
@@ -190,6 +190,32 @@ describe('FastcoinNodeService', () => {
     expect(appSettings.settings.defaultRepresentative).toBe(representative.replace(/^fast_/, 'nano_'));
     expect(appSettings.settings.serverWS).toBe('ws://127.0.0.1:45325');
     expect(profileUpdated).toBeTrue();
+  });
+
+  it('coalesces overlapping node profile verification requests', async () => {
+    const first = service.syncNodeProfile();
+    const second = service.syncNodeProfile(true);
+    const req = http.expectOne(apiEndpoint);
+    req.flush(JSON.stringify({ bitcoin_network: 'testnet4', network_identifier: txid,
+      maturity_confirmations: '6' }));
+    await Promise.all([first, second]);
+    expect(appSettings.settings.defaultRepresentative).toBeNull();
+    expect(service.hasVerifiedNetwork).toBeTrue();
+  });
+
+  it('does not reuse a profile request after authentication settings change', async () => {
+    const oldProfileRequest = service.syncNodeProfile();
+    appSettings.settings.serverAuth = 'new-token';
+    const newProfileRequest = service.syncNodeProfile();
+    const requests = http.match(apiEndpoint);
+    expect(requests.length).toBe(2);
+    requests[0].flush(JSON.stringify({ bitcoin_network: 'mainnet', network_identifier: '11'.repeat(32),
+      maturity_confirmations: '1008' }));
+    requests[1].flush(JSON.stringify({ bitcoin_network: 'testnet4', network_identifier: txid,
+      maturity_confirmations: '6' }));
+    await Promise.all([oldProfileRequest, newProfileRequest]);
+    expect(service.config.networkId).toBe(txid);
+    expect(service.hasVerifiedNetwork).toBeTrue();
   });
 
   it('clears a stale default representative when a linked node has no voting key', async () => {

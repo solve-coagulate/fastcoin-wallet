@@ -160,53 +160,88 @@ export class ApiService {
 
   async accountsBalances(accounts: string[]): Promise<{balances: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { balances: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_balances', { accounts }, false), 'accounts_balances', 'balances');
-    if (!response) return response;
-    response.balances = this.normalizeFastcoinAccountMap(response.balances);
-    return response;
+    const balances = {};
+    let scanComplete: boolean | string = true;
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_balances', { accounts: accounts.slice(offset, offset + 128) }, false), 'accounts_balances', 'balances');
+      if (!response) return response;
+      Object.assign(balances, this.normalizeFastcoinAccountMap(response.balances));
+      if (response.scan_complete === false || response.scan_complete === '0') scanComplete = response.scan_complete;
+    }
+    return { balances, scan_complete: scanComplete };
   }
   async accountsFrontiers(accounts: string[]): Promise<{frontiers: any }> {
     if (!accounts.length) return { frontiers: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_frontiers', { accounts }, false), 'accounts_frontiers', 'frontiers');
-    if (!response) return response;
-    response.frontiers = this.normalizeFastcoinAccountMap(response.frontiers);
-    return response;
+    const frontiers = {};
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_frontiers', { accounts: accounts.slice(offset, offset + 128) }, false), 'accounts_frontiers', 'frontiers');
+      if (!response) return response;
+      Object.assign(frontiers, this.normalizeFastcoinAccountMap(response.frontiers));
+    }
+    return { frontiers };
   }
   async accountsPending(accounts: string[], count: number = 50): Promise<{blocks: any }> {
     if (!accounts.length) return { blocks: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
-    if (!response) return response;
-    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
-    return response;
+    const blocks = {};
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts: accounts.slice(offset, offset + 128), count, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
+      if (!response) return response;
+      Object.assign(blocks, this.normalizeFastcoinAccountMap(response.blocks));
+    }
+    return { blocks };
   }
   async accountsPendingLimit(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any }> {
     if (!accounts.length) return { blocks: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts, count, threshold, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
-    if (!response) return response;
-    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
-    return response;
+    const blocks = {};
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_receivable', { accounts: accounts.slice(offset, offset + 128), count, threshold, source: true, include_only_confirmed: true }, false), 'accounts_receivable', 'blocks');
+      if (!response) return response;
+      Object.assign(blocks, this.normalizeFastcoinAccountMap(response.blocks));
+    }
+    return { blocks };
   }
   async accountsPendingSorted(accounts: string[], count: number = 50): Promise<{blocks: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { blocks: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_receivable',
-      { accounts, count, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
-    if (!response) return response;
-    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
-    return response;
+    const blocks = {};
+    let scanComplete: boolean | string = true;
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_receivable',
+        { accounts: accounts.slice(offset, offset + 128), count, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
+      if (!response) return response;
+      Object.assign(blocks, this.normalizeFastcoinAccountMap(response.blocks));
+      if (response.scan_complete === false || response.scan_complete === '0') scanComplete = response.scan_complete;
+    }
+    return { blocks, scan_complete: scanComplete };
   }
   async accountsPendingLimitSorted(accounts: string[], threshold: string, count: number = 50): Promise<{blocks: any; scan_complete?: boolean|string }> {
     if (!accounts.length) return { blocks: {} };
-    const response = this.ensureRpcMap(await this.request('accounts_receivable',
-      { accounts, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
-    if (!response) return response;
-    response.blocks = this.normalizeFastcoinAccountMap(response.blocks);
-    return response;
+    const blocks = {};
+    let scanComplete: boolean | string = true;
+    for (let offset = 0; offset < accounts.length; offset += 128) {
+      const response = this.ensureRpcMap(await this.request('accounts_receivable',
+        { accounts: accounts.slice(offset, offset + 128), count, threshold, source: true, include_only_confirmed: true, sorting: true }, false), 'accounts_receivable', 'blocks');
+      if (!response) return response;
+      Object.assign(blocks, this.normalizeFastcoinAccountMap(response.blocks));
+      if (response.scan_complete === false || response.scan_complete === '0') scanComplete = response.scan_complete;
+    }
+    return { blocks, scan_complete: scanComplete };
   }
 
   private ensureCompleteScan(response: any): void {
     if (response?.scan_complete === false || response?.scan_complete === '0') {
       throw new Error('Node stopped this ledger scan at its safety limit. Narrow the query or retry later.');
     }
+  }
+  private ensureReceivableResponse(response: any): any {
+    if (!response || typeof response.error === 'string') {
+      throw new Error(typeof response?.error === 'string' ? response.error : 'Node did not return pending FAST transfers');
+    }
+    if (response.blocks === '') response.blocks = {};
+    if (!response.blocks || typeof response.blocks !== 'object' || Array.isArray(response.blocks)) {
+      throw new Error('Node returned an invalid pending FAST transfer list');
+    }
+    this.ensureCompleteScan(response);
+    return response;
   }
   async delegatorsCount(account: string): Promise<{ count: string }> {
     const response = await this.request('delegators_count', { account }, false);
@@ -218,7 +253,15 @@ export class ApiService {
   }
 
   async blocksInfo(blocks, endpoint = ''): Promise<{blocks: any, error?: string}> {
-    return await this.request('blocks_info', { hashes: blocks, receivable: true, source: true }, false, endpoint, undefined, !!endpoint);
+    const result = { blocks: {} };
+    for (let offset = 0; offset < blocks.length; offset += 128) {
+      const response = await this.request('blocks_info', { hashes: blocks.slice(offset, offset + 128), receivable: true, source: true }, false, endpoint, undefined, !!endpoint);
+      // Preserve the existing error/offline response contract for callers that
+      // render a missing block as unavailable instead of rejecting the view.
+      if (!response || response.error || !response.blocks || typeof response.blocks !== 'object') return response;
+      Object.assign(result.blocks, response.blocks);
+    }
+    return result;
   }
   async blockInfo(hash): Promise<any> {
     return await this.request('block_info', { hash: hash }, false);
@@ -299,30 +342,22 @@ export class ApiService {
     this.ensureCompleteScan(response);
     return response;
   }
-  async accountInfo(account, endpoint = ''): Promise<any> {
-    const response = await this.request('account_info', { account, receivable: true, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
-    this.ensureCompleteScan(response);
+  async accountInfo(account, endpoint = '', includeReceivable = true): Promise<any> {
+    const response = await this.request('account_info', { account, receivable: includeReceivable, representative: true, weight: true }, false, endpoint, undefined, !!endpoint);
+    if (includeReceivable) this.ensureCompleteScan(response);
     return response;
   }
   async pending(account, count): Promise<any> {
-    const response = await this.request('receivable', { account, count, source: true, include_only_confirmed: true }, false);
-    this.ensureCompleteScan(response);
-    return response;
+    return this.ensureReceivableResponse(await this.request('receivable', { account, count, source: true, include_only_confirmed: true }, false));
   }
   async pendingLimit(account, count, threshold): Promise<any> {
-    const response = await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true }, false);
-    this.ensureCompleteScan(response);
-    return response;
+    return this.ensureReceivableResponse(await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true }, false));
   }
   async pendingSorted(account, count): Promise<any> {
-    const response = await this.request('receivable', { account, count, source: true, include_only_confirmed: true, sorting: true }, false);
-    this.ensureCompleteScan(response);
-    return response;
+    return this.ensureReceivableResponse(await this.request('receivable', { account, count, source: true, include_only_confirmed: true, sorting: true }, false));
   }
   async pendingLimitSorted(account, count, threshold): Promise<any> {
-    const response = await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false);
-    this.ensureCompleteScan(response);
-    return response;
+    return this.ensureReceivableResponse(await this.request('receivable', { account, count, threshold, source: true, include_only_confirmed: true, sorting: true }, false));
   }
   async version(): Promise<{rpc_version: number, store_version: number, protocol_version: number, node_vendor: string, network: string,
     network_identifier: string, build_info: string }> {

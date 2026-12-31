@@ -48,7 +48,7 @@ export class NanoBlockService {
 
   async generateChange(walletAccount, representativeAccount, ledger = false) {
     const endpoint = this.captureFastcoinEndpoint();
-    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '', false);
     this.assertFastcoinEndpoint(endpoint);
     if (!toAcct) throw new Error(`Account must have an open block first`);
 
@@ -206,7 +206,7 @@ export class NanoBlockService {
 
   async generateSend(walletAccount, toAccountID, rawAmount, ledger = false) {
     const endpoint = this.captureFastcoinEndpoint();
-    const fromAccount = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    const fromAccount = await this.api.accountInfo(walletAccount.id, endpoint || '', false);
     this.assertFastcoinEndpoint(endpoint);
     if (!fromAccount) throw new Error(`Unable to get account information for ${walletAccount.id}`);
 
@@ -275,7 +275,7 @@ export class NanoBlockService {
 
   async generateReceive(walletAccount, sourceBlock, ledger = false) {
     const endpoint = this.captureFastcoinEndpoint();
-    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '');
+    const toAcct = await this.api.accountInfo(walletAccount.id, endpoint || '', false);
     this.assertFastcoinEndpoint(endpoint);
     const walletAccountPublicKey = this.util.account.getAccountPublicKey(walletAccount.id);
 

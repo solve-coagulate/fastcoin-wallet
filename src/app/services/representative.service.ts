@@ -345,7 +345,7 @@ export class RepresentativeService {
   async getRepresentativesDetails(representatives: RepresentativeOverview[]): Promise<RepresentativeApiOverview[]> {
     const repInfos = await Promise.all(
       representatives.map(rep =>
-        this.api.accountInfo(rep.id)
+        this.api.accountInfo(rep.id, '', false)
           .then((res: RepresentativeApiOverview) => {
             res.account = rep.id;
             res.delegatedWeight = rep.weight;
